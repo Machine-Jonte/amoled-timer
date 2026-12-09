@@ -1,0 +1,26 @@
+menu "AMOLED timer"
+
+    config TIMER_LIGHT_SLEEP
+        bool "Light-sleep while the display is off"
+        default y
+        help
+            With the display off (BOOT), let the CPU drop to 40 MHz and enter
+            automatic light sleep between button polls. Turn this off if the
+            board misbehaves after waking; it then only lowers the clock.
+
+    config TIMER_BRIGHTNESS
+        int "Display brightness, percent"
+        range 10 100
+        default 80
+
+    config TIMER_ALARM_VOLUME
+        int "Alarm volume, percent"
+        range 0 100
+        default 80
+
+    config TIMER_PWR_OFF_SECONDS
+        int "Hold PWR this long to power off (AXP2101: 4, 6, 8 or 10)"
+        range 4 10
+        default 6
+
+endmenu

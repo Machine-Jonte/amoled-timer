@@ -1,0 +1,11 @@
+{
+  "name": "AMOLED timer",
+  "version": "dev",
+  "new_install_prompt_erase": true,
+  "builds": [
+    {
+      "chipFamily": "ESP32-S3",
+      "parts": [{ "path": "amoled-timer-merged.bin", "offset": 0 }]
+    }
+  ]
+}
