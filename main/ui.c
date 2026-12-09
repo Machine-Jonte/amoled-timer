@@ -100,7 +100,6 @@ static lv_obj_t *roller(lv_obj_t *parent, const char *options, lv_roller_mode_t 
 {
     lv_obj_t *r = lv_roller_create(parent);
     lv_roller_set_options(r, options, mode);
-    lv_roller_set_visible_row_count(r, 3);
     lv_obj_set_width(r, width);
     lv_obj_set_style_text_font(r, &font_light_56, 0);
     lv_obj_set_style_text_color(r, lv_color_hex(0x4A4A4A), 0);
@@ -113,6 +112,7 @@ static lv_obj_t *roller(lv_obj_t *parent, const char *options, lv_roller_mode_t 
     lv_obj_set_style_text_color(r, C_TEXT, LV_PART_SELECTED);
     lv_obj_set_style_text_font(r, &font_light_56, LV_PART_SELECTED);
     lv_obj_set_style_anim_duration(r, 180, 0);
+    lv_roller_set_visible_row_count(r, 3);   /* after the font and spacing: it sizes from them */
     lv_obj_add_event_cb(r, wheel_changed, LV_EVENT_VALUE_CHANGED, NULL);
     return r;
 }
@@ -205,7 +205,7 @@ void ui_init(const timekeeper_t *tk, const ui_callbacks_t *cb)
     lv_obj_set_flex_flow(s_wheels, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(s_wheels, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(s_wheels, 4, 0);
-    lv_obj_align(s_wheels, LV_ALIGN_CENTER, 0, -6);
+    lv_obj_align(s_wheels, LV_ALIGN_CENTER, 0, -22);
     s_roll_h = roller(s_wheels, "0\n1\n2\n3\n4\n5\n6\n7\n8\n9", LV_ROLLER_MODE_NORMAL, 64);
     colon(s_wheels);
     static char sixty[60 * 3];
@@ -218,7 +218,7 @@ void ui_init(const timekeeper_t *tk, const ui_callbacks_t *cb)
     s_roll_s = roller(s_wheels, sixty, LV_ROLLER_MODE_INFINITE, 100);
 
     s_status = label(s_root, &font_regular_22, C_SOFT);
-    lv_obj_align(s_status, LV_ALIGN_CENTER, 0, 96);
+    lv_obj_align(s_status, LV_ALIGN_CENTER, 0, 86);
 
     s_reset = lv_button_create(s_root);
     lv_obj_remove_style_all(s_reset);
@@ -229,14 +229,14 @@ void ui_init(const timekeeper_t *tk, const ui_callbacks_t *cb)
     lv_obj_set_style_bg_color(s_reset, lv_color_hex(0x262626), LV_STATE_PRESSED);
     lv_obj_set_style_bg_opa(s_reset, LV_OPA_COVER, LV_STATE_PRESSED);
     lv_obj_set_ext_click_area(s_reset, 16);
-    lv_obj_align(s_reset, LV_ALIGN_CENTER, 0, 154);
+    lv_obj_align(s_reset, LV_ALIGN_CENTER, 0, 136);
     lv_obj_t *rl = label(s_reset, &font_regular_22, C_TEXT);
     lv_label_set_text(rl, "Reset");
     lv_obj_center(rl);
     lv_obj_add_event_cb(s_reset, reset_clicked, LV_EVENT_CLICKED, NULL);
 
     s_battery = label(s_root, &font_regular_22, C_DIM);
-    lv_obj_align(s_battery, LV_ALIGN_BOTTOM_MID, 0, -26);
+    lv_obj_align(s_battery, LV_ALIGN_BOTTOM_MID, 0, -36);
     set_hidden(s_battery, true);
 
     s_catcher = bare(scr);

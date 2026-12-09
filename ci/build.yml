@@ -1,0 +1,75 @@
+# GitHub Actions workflow: copy to .github/workflows/build.yml.
+# Builds the firmware on every push and pull request; on main it publishes the
+# web flasher (web/ + the merged image) to GitHub Pages.
+# Pages must use "GitHub Actions" as its source (Settings > Pages).
+name: Build firmware
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Logic tests (host)
+        run: |
+          mkdir -p test/build
+          cc -std=c11 -Wall -Wextra -Werror -Imain test/test_logic.c main/timekeeper.c main/gesture.c -o test/build/test_logic
+          test/build/test_logic
+
+      - name: Build with ESP-IDF v5.5.5
+        uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v5.5.5
+          target: esp32s3
+          command: idf.py build && idf.py merge-bin -o amoled-timer-merged.bin
+
+      - name: Assemble the flasher site
+        run: |
+          version="$(date -u +%Y.%m.%d)-${GITHUB_SHA::7}"
+          mkdir -p site
+          cp web/index.html site/
+          cp build/amoled-timer-merged.bin site/
+          jq --arg v "$version" '.version = $v' web/manifest.json > site/manifest.json
+          echo "Firmware $version" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: amoled-timer-firmware
+          path: |
+            build/amoled-timer-merged.bin
+            build/amoled-timer.bin
+            build/bootloader/bootloader.bin
+            build/partition_table/partition-table.bin
+            build/flash_args
+
+      - if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

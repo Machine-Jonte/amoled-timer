@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AMOLED timer – flasher</title>
+  <script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+  <style>
+    :root { color-scheme: dark; }
+    body {
+      margin: 0; background: #0b0b0b; color: #e8e8e8;
+      font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    main { max-width: 640px; margin: 0 auto; padding: 48px 24px 64px; }
+    h1 { font-weight: 300; font-size: 2.2rem; letter-spacing: .02em; margin: 0 0 4px; }
+    h2 { font-weight: 500; font-size: 1rem; text-transform: uppercase; letter-spacing: .12em;
+         color: #8a8a8a; margin: 40px 0 12px; }
+    p, li { color: #c8c8c8; }
+    .sub { color: #8a8a8a; margin: 0 0 32px; }
+    .install { padding: 24px; border: 1px solid #2a2a2a; border-radius: 14px; background: #121212; }
+    esp-web-install-button button[slot="activate"] {
+      font: inherit; font-weight: 500; color: #111; background: #e8a33d; border: 0;
+      border-radius: 999px; padding: 12px 28px; cursor: pointer;
+    }
+    .version { color: #6e6e6e; font-size: .9rem; margin-top: 14px; }
+    table { border-collapse: collapse; width: 100%; }
+    td { padding: 8px 0; border-bottom: 1px solid #1f1f1f; vertical-align: top; color: #c8c8c8; }
+    td:first-child { width: 42%; color: #e8e8e8; padding-right: 16px; }
+    code { background: #1a1a1a; padding: 1px 6px; border-radius: 4px; font-size: .92em; }
+    a { color: #e8a33d; }
+    .warn { color: #e8a33d; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>AMOLED timer</h1>
+  <p class="sub">Stopwatch and countdown timer for the Waveshare ESP32-S3-Touch-AMOLED-1.75.</p>
+
+  <div class="install">
+    <esp-web-install-button manifest="manifest.json">
+      <button slot="activate">Connect &amp; install</button>
+      <span slot="unsupported">This browser cannot flash over USB. Use Chrome or Edge on a desktop.</span>
+      <span slot="not-allowed">Flashing needs a secure (https) page.</span>
+    </esp-web-install-button>
+    <div class="version" id="version"></div>
+  </div>
+
+  <h2>Before you flash</h2>
+  <ol>
+    <li>Connect the board with a USB-C <em>data</em> cable, in Chrome or Edge on a computer.</li>
+    <li>Press <b>Connect &amp; install</b> and pick the board's port (“USB JTAG/serial debug unit”).</li>
+    <li>If no port shows up or the connection fails, put the board in download mode:
+      <b>hold BOOT, tap RESET, release BOOT</b>, then try again. After flashing, tap RESET once.</li>
+  </ol>
+  <p class="warn">Made for the ESP32-S3-Touch-AMOLED-<b>1.75</b>. The 1.75C variant has different hardware and is not supported.</p>
+
+  <h2>Controls</h2>
+  <table>
+    <tr><td>PWR, one press</td><td>Start / pause the clock on screen. Dismisses a ringing alarm.</td></tr>
+    <tr><td>PWR, two quick presses</td><td>Switch between stopwatch and timer.</td></tr>
+    <tr><td>PWR, hold 1.2 s</td><td>Reset the clock on screen.</td></tr>
+    <tr><td>PWR, hold 6 s</td><td>Power off (the power chip). Press PWR to turn on again.</td></tr>
+    <tr><td>BOOT, one press</td><td>Screen off / on. The clocks keep running; the alarm wakes the screen.</td></tr>
+    <tr><td>Touch</td><td>Timer: turn the wheels to set the time. Paused: tap <b>Reset</b>. Alarm: tap anywhere to stop it.</td></tr>
+  </table>
+
+  <p style="margin-top:40px"><a href="https://github.com/Machine-Jonte/amoled-timer">Source and command-line flashing on GitHub</a></p>
+</main>
+<script>
+  fetch("manifest.json").then(r => r.json()).then(m => {
+    document.getElementById("version").textContent = "Firmware " + m.version;
+  }).catch(() => {});
+</script>
+</body>
+</html>

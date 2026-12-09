@@ -5,3 +5,4 @@ sdkconfig.old
 dist/
 test/build/
 .DS_Store
+tools/sim/build/
