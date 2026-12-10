@@ -18,13 +18,17 @@ lv_display_t *board_display_start(void);
 bool board_pwr_pressed(void);
 bool board_boot_pressed(void);
 
+/* A finger on the screen, read from the touch chip. Only while the display is off. */
+bool board_touch_pressed(void);
+
 /*
  * Display off: LVGL paused, brightness 0, panel in deep standby, the CPU slowed
  * and (CONFIG_TIMER_LIGHT_SLEEP) light-sleeping between button polls.
- * Display on undoes all that and redraws the whole screen.
+ * Display on undoes all that and redraws the whole screen. `why` goes into the
+ * log line ("display on: touch").
  * Call from one task only, never while holding the LVGL lock.
  */
-void board_display_set(bool on);
+void board_display_set(bool on, const char *why);
 bool board_display_is_on(void);
 
 /* Battery charge from the AXP2101's gauge; false when no battery is found. */

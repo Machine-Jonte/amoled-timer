@@ -200,19 +200,32 @@ static void audio_init_c(void)
     }
 }
 
-/* The 1.75C's LCD and touch resets are plain GPIOs the BSP does not know about. */
-static void reset_pulse_c(void)
+/*
+ * The 1.75C's LCD and touch resets are plain GPIOs the BSP does not know about:
+ * its panel driver pulses GPIO39 (the 1.75's LCD reset), which goes nowhere here.
+ * At boot both are pulsed; on wake only the LCD's, to bring the panel out of
+ * deep standby (nothing but a hardware reset does that).
+ */
+static void reset_pulse_c(bool touch_too)
 {
+    uint64_t pins = 1ULL << C_LCD_RST_GPIO;
+    if (touch_too) {
+        pins |= 1ULL << C_TP_RST_GPIO;
+    }
     const gpio_config_t rst = {
-        .pin_bit_mask = (1ULL << C_LCD_RST_GPIO) | (1ULL << C_TP_RST_GPIO),
+        .pin_bit_mask = pins,
         .mode = GPIO_MODE_OUTPUT,
     };
     gpio_config(&rst);
     gpio_set_level(C_LCD_RST_GPIO, 0);
-    gpio_set_level(C_TP_RST_GPIO, 0);
+    if (touch_too) {
+        gpio_set_level(C_TP_RST_GPIO, 0);
+    }
     vTaskDelay(pdMS_TO_TICKS(10));
     gpio_set_level(C_LCD_RST_GPIO, 1);
-    gpio_set_level(C_TP_RST_GPIO, 1);
+    if (touch_too) {
+        gpio_set_level(C_TP_RST_GPIO, 1);
+    }
     vTaskDelay(pdMS_TO_TICKS(120));
 }
 
@@ -280,6 +293,17 @@ bool board_boot_pressed(void)
     return gpio_get_level(BOOT_GPIO) == 0;
 }
 
+bool board_touch_pressed(void)
+{
+    /* LVGL is paused while the display is off, so nothing else reads the chip. */
+    if (!s_touch || esp_lcd_touch_read_data(s_touch) != ESP_OK) {
+        return false;
+    }
+    esp_lcd_touch_point_data_t point;
+    uint8_t count = 0;
+    return esp_lcd_touch_get_data(s_touch, &point, &count, 1) == ESP_OK && count > 0;
+}
+
 /* The CO5300 takes whole pixel pairs: start on an even pixel, end on an odd one. */
 static void rounder_cb(lv_event_t *e)
 {
@@ -299,7 +323,7 @@ lv_display_t *board_display_start(void)
     }
 
     if (s_board_c) {
-        reset_pulse_c();
+        reset_pulse_c(true);
     }
     const bsp_display_config_t disp_config = {
         .max_transfer_sz = BSP_LCD_H_RES * BSP_LCD_V_RES * BSP_LCD_BITS_PER_PIXEL / 8,
@@ -349,7 +373,14 @@ lv_display_t *board_display_start(void)
     return s_disp;
 }
 
-void board_display_set(bool on)
+static void log_if_failed(const char *what, esp_err_t err)
+{
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "%s: %s", what, esp_err_to_name(err));
+    }
+}
+
+void board_display_set(bool on, const char *why)
 {
     if (on == s_display_on || !s_panel) {
         return;
@@ -357,17 +388,29 @@ void board_display_set(bool on)
     if (!on) {
         esp_lv_adapter_pause(-1);
         bsp_display_brightness_set(0);
-        esp_lcd_panel_disp_on_off(s_panel, false);
-        esp_lcd_panel_disp_sleep(s_panel, true);   /* SLPIN + deep standby */
+        log_if_failed("display off", esp_lcd_panel_disp_on_off(s_panel, false));
+        log_if_failed("panel sleep", esp_lcd_panel_disp_sleep(s_panel, true));   /* SLPIN + deep standby */
         s_display_on = false;
         pm_set(false);
-        ESP_LOGI(TAG, "display off");
+        ESP_LOGI(TAG, "display off: %s", why);
     } else {
+        ESP_LOGI(TAG, "display on: %s", why);
         pm_set(true);
+        if (s_board_c) {
+            reset_pulse_c(false);
+            ESP_LOGI(TAG, "panel reset on GPIO1 (1.75C)");
+        }
         /* Out of deep standby the panel is reset and initialised again: its RAM is gone. */
-        esp_lcd_panel_disp_sleep(s_panel, false);
+        log_if_failed("panel wake", esp_lcd_panel_disp_sleep(s_panel, false));
         bsp_display_brightness_set(0);   /* its init sequence may light it with stale RAM */
-        esp_lcd_panel_disp_on_off(s_panel, true);
+        log_if_failed("display on", esp_lcd_panel_disp_on_off(s_panel, true));
+        /*
+         * A finger that woke the screen must not also press what is under it:
+         * LVGL resumes once it is lifted (or after a second).
+         */
+        for (int i = 0; i < 50 && board_touch_pressed(); i++) {
+            vTaskDelay(pdMS_TO_TICKS(20));
+        }
         esp_lv_adapter_resume();
         if (board_lock()) {
             lv_obj_invalidate(lv_screen_active());
@@ -375,9 +418,9 @@ void board_display_set(bool on)
         }
         /* Let the first full frame land before lighting the panel. */
         vTaskDelay(pdMS_TO_TICKS(60));
-        bsp_display_brightness_set(CONFIG_TIMER_BRIGHTNESS);
+        log_if_failed("brightness", bsp_display_brightness_set(CONFIG_TIMER_BRIGHTNESS));
         s_display_on = true;
-        ESP_LOGI(TAG, "display on");
+        ESP_LOGI(TAG, "display lit, brightness %d%%", CONFIG_TIMER_BRIGHTNESS);
     }
 }
 
