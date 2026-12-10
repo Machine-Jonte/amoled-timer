@@ -8,7 +8,7 @@ Built on ESP-IDF 5.5 and LVGL 9, starting from Waveshare's board support package
 
 *Rendered from `main/ui.c` on a computer with `tools/sim/build.sh` (LVGL, no board).*
 
-> Made for the **1.75** board. The **1.75C** variant has different hardware and is not supported.
+> Made for the **1.75** board. The **1.75C** variant (no IO expander or RTC; PWR on GPIO3) is detected at boot from the I2C bus and handled too. The boot log lists every I2C device found.
 
 ## Controls
 
