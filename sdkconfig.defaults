@@ -20,6 +20,7 @@ CONFIG_FREERTOS_IDLE_TIME_BEFORE_SLEEP=3
 CONFIG_USJ_NO_AUTO_LS_ON_CONNECTION=y
 
 # A missing chip (codec, panel) should log, not abort and boot-loop.
+# CONFIG_BSP_ERROR_CHECK is not set
 
 CONFIG_FREERTOS_HZ=1000
 CONFIG_LV_USE_CLIB_MALLOC=y

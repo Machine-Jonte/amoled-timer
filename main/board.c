@@ -5,6 +5,7 @@
 #include "bsp/touch.h"
 #include "driver/gpio.h"
 #include "driver/i2c_master.h"
+#include "driver/i2s_std.h"
 #include "esp_io_expander.h"
 #include "esp_lcd_panel_ops.h"
 #include "esp_log.h"
@@ -17,6 +18,20 @@ static const char *TAG = "board";
 #define BOOT_GPIO        GPIO_NUM_0
 #define PWR_EXIO_PIN     IO_EXPANDER_PIN_NUM_4   /* AXP2101 PWRON key state, high while pressed */
 
+/*
+ * The 1.75C has no TCA9554 and no PCF85063. What the 1.75 puts on the
+ * expander or on other pins, it wires to GPIOs: SYS_OUT (the PWR key, high
+ * while pressed) to GPIO3, LCD reset to GPIO1, touch reset to GPIO2, I2S MCLK
+ * to GPIO16. Everything else (I2C, QSPI, codec, AXP2101) is the same.
+ */
+#define C_PWR_GPIO       GPIO_NUM_3
+#define C_LCD_RST_GPIO   GPIO_NUM_1
+#define C_TP_RST_GPIO    GPIO_NUM_2
+#define C_I2S_MCLK_GPIO  GPIO_NUM_16
+
+#define TCA9554_ADDR     0x20
+#define PCF85063_ADDR    0x51
+
 #define AXP2101_ADDR     0x34
 #define AXP_STATUS1      0x00   /* bit 3: battery present */
 #define AXP_STATUS2      0x01   /* bits 6:5: 01 = charging */
@@ -27,6 +42,8 @@ static const char *TAG = "board";
 #define AXP_BAT_PERCENT  0xA4
 
 static esp_io_expander_handle_t s_expander;
+static bool s_board_c;           /* 1.75C wiring */
+static bool s_pwr_gpio;          /* PWR read from C_PWR_GPIO rather than the expander */
 static i2c_master_dev_handle_t s_axp;
 static esp_lcd_panel_handle_t s_panel;
 static esp_lcd_panel_io_handle_t s_panel_io;
@@ -134,6 +151,71 @@ static void pm_set(bool display_on)
 #endif
 }
 
+static const char *i2c_chip_name(uint8_t addr)
+{
+    switch (addr) {
+    case 0x18: return "ES8311 speaker codec";
+    case 0x20: return "TCA9554 IO expander";
+    case 0x34: return "AXP2101 power";
+    case 0x40: return "ES7210 mic codec";
+    case 0x51: return "PCF85063 RTC";
+    case 0x5A: return "CST9217 touch";
+    case 0x6B: return "QMI8658 IMU";
+    default:   return "?";
+    }
+}
+
+/* Every address that answers, logged, so a boot log says which board this is. */
+static void i2c_scan(bool found[128])
+{
+    i2c_master_bus_handle_t bus = bsp_i2c_get_handle();
+    int count = 0;
+    for (uint8_t addr = 0x08; addr < 0x78; addr++) {
+        found[addr] = i2c_master_probe(bus, addr, 20) == ESP_OK;
+        if (found[addr]) {
+            ESP_LOGI(TAG, "I2C 0x%02X: %s", addr, i2c_chip_name(addr));
+            count++;
+        }
+    }
+    ESP_LOGI(TAG, "I2C scan: %d device(s)", count);
+}
+
+/* What bsp_audio_init(NULL) would do, with the 1.75C's MCLK pin. */
+static void audio_init_c(void)
+{
+    const i2s_std_config_t cfg = {
+        .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(22050),
+        .slot_cfg = I2S_STD_PHILIP_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO),
+        .gpio_cfg = {
+            .mclk = C_I2S_MCLK_GPIO,
+            .bclk = BSP_I2S_SCLK,
+            .ws = BSP_I2S_LCLK,
+            .dout = BSP_I2S_DOUT,
+            .din = BSP_I2S_DSIN,
+        },
+    };
+    esp_err_t err = bsp_audio_init(&cfg);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "I2S init failed: %s", esp_err_to_name(err));
+    }
+}
+
+/* The 1.75C's LCD and touch resets are plain GPIOs the BSP does not know about. */
+static void reset_pulse_c(void)
+{
+    const gpio_config_t rst = {
+        .pin_bit_mask = (1ULL << C_LCD_RST_GPIO) | (1ULL << C_TP_RST_GPIO),
+        .mode = GPIO_MODE_OUTPUT,
+    };
+    gpio_config(&rst);
+    gpio_set_level(C_LCD_RST_GPIO, 0);
+    gpio_set_level(C_TP_RST_GPIO, 0);
+    vTaskDelay(pdMS_TO_TICKS(10));
+    gpio_set_level(C_LCD_RST_GPIO, 1);
+    gpio_set_level(C_TP_RST_GPIO, 1);
+    vTaskDelay(pdMS_TO_TICKS(120));
+}
+
 esp_err_t board_init(void)
 {
     esp_err_t err = bsp_i2c_init();
@@ -142,11 +224,28 @@ esp_err_t board_init(void)
         return err;
     }
 
-    s_expander = bsp_io_expander_init();
-    if (s_expander) {
-        esp_io_expander_set_dir(s_expander, PWR_EXIO_PIN, IO_EXPANDER_INPUT);
+    static bool found[128];
+    i2c_scan(found);
+
+    if (found[TCA9554_ADDR]) {
+        s_expander = bsp_io_expander_init();
+    }
+    if (s_expander && esp_io_expander_set_dir(s_expander, PWR_EXIO_PIN, IO_EXPANDER_INPUT) == ESP_OK) {
+        ESP_LOGI(TAG, "variant: ESP32-S3-Touch-AMOLED-1.75, PWR on TCA9554 EXIO4");
+    } else if (!found[TCA9554_ADDR] && !found[PCF85063_ADDR]) {
+        /* Neither of the two chips only the 1.75 has: this is a 1.75C. */
+        s_board_c = true;
+        s_pwr_gpio = true;
+        const gpio_config_t pwr = {
+            .pin_bit_mask = 1ULL << C_PWR_GPIO,
+            .mode = GPIO_MODE_INPUT,
+        };
+        gpio_config(&pwr);
+        audio_init_c();
+        ESP_LOGI(TAG, "variant: no TCA9554 (0x20) or RTC (0x51), so ESP32-S3-Touch-AMOLED-1.75C wiring: PWR on GPIO3");
     } else {
-        ESP_LOGW(TAG, "TCA9554 not found: PWR button unavailable");
+        s_expander = NULL;
+        ESP_LOGW(TAG, "variant: 1.75 without a working TCA9554 at 0x20: PWR button unavailable");
     }
 
     const gpio_config_t boot = {
@@ -163,6 +262,9 @@ esp_err_t board_init(void)
 
 bool board_pwr_pressed(void)
 {
+    if (s_pwr_gpio) {
+        return gpio_get_level(C_PWR_GPIO) == 1;
+    }
     if (!s_expander) {
         return false;
     }
@@ -196,6 +298,9 @@ lv_display_t *board_display_start(void)
         return NULL;
     }
 
+    if (s_board_c) {
+        reset_pulse_c();
+    }
     const bsp_display_config_t disp_config = {
         .max_transfer_sz = BSP_LCD_H_RES * BSP_LCD_V_RES * BSP_LCD_BITS_PER_PIXEL / 8,
     };
