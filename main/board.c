@@ -48,6 +48,7 @@ static i2c_master_dev_handle_t s_axp;
 static esp_lcd_panel_handle_t s_panel;
 static esp_lcd_panel_io_handle_t s_panel_io;
 static esp_lcd_touch_handle_t s_touch;
+static bool s_touch_asleep;      /* sent to sleep with the display; a reset wakes it */
 static lv_display_t *s_disp;
 static bool s_display_on = true;
 #if CONFIG_PM_ENABLE
@@ -293,15 +294,52 @@ bool board_boot_pressed(void)
     return gpio_get_level(BOOT_GPIO) == 0;
 }
 
-bool board_touch_pressed(void)
+/* Only while LVGL is paused: then nothing else reads the chip. */
+static bool touch_pressed(void)
 {
-    /* LVGL is paused while the display is off, so nothing else reads the chip. */
     if (!s_touch || esp_lcd_touch_read_data(s_touch) != ESP_OK) {
         return false;
     }
     esp_lcd_touch_point_data_t point;
     uint8_t count = 0;
     return esp_lcd_touch_get_data(s_touch, &point, &count, 1) == ESP_OK && count > 0;
+}
+
+/*
+ * The CST9217 sleeps on command D1 05 (the CST92xx deep sleep) and only a
+ * hardware reset wakes it, so it is put to sleep only where its reset pin is
+ * known: GPIO2 on the 1.75C, the BSP's (GPIO40) on the 1.75.
+ */
+static gpio_num_t touch_reset_gpio(void)
+{
+    if (!s_touch) {
+        return GPIO_NUM_NC;
+    }
+    return s_board_c ? C_TP_RST_GPIO : s_touch->config.rst_gpio_num;
+}
+
+static bool touch_sleep(void)
+{
+    if (touch_reset_gpio() == GPIO_NUM_NC) {
+        return false;
+    }
+    const uint8_t deep_sleep = 0x05;
+    esp_err_t err = esp_lcd_panel_io_tx_param(s_touch->io, 0xD1, &deep_sleep, 1);
+    if (err != ESP_OK) {
+        /* Awake then, and LVGL is paused: a touch still does nothing. */
+        ESP_LOGW(TAG, "touch sleep: %s", esp_err_to_name(err));
+    }
+    return true;
+}
+
+/* On the 1.75C the reset is pulsed with the panel's (reset_pulse_c). */
+static void touch_reset(void)
+{
+    gpio_num_t rst = touch_reset_gpio();
+    gpio_set_level(rst, 0);
+    vTaskDelay(pdMS_TO_TICKS(10));
+    gpio_set_level(rst, 1);
+    vTaskDelay(pdMS_TO_TICKS(60));
 }
 
 /* The CO5300 takes whole pixel pairs: start on an even pixel, end on an odd one. */
@@ -390,6 +428,7 @@ void board_display_set(bool on, const char *why)
         bsp_display_brightness_set(0);
         log_if_failed("display off", esp_lcd_panel_disp_on_off(s_panel, false));
         log_if_failed("panel sleep", esp_lcd_panel_disp_sleep(s_panel, true));   /* SLPIN + deep standby */
+        s_touch_asleep = touch_sleep();
         s_display_on = false;
         pm_set(false);
         ESP_LOGI(TAG, "display off: %s", why);
@@ -397,18 +436,29 @@ void board_display_set(bool on, const char *why)
         ESP_LOGI(TAG, "display on: %s", why);
         pm_set(true);
         if (s_board_c) {
-            reset_pulse_c(false);
-            ESP_LOGI(TAG, "panel reset on GPIO1 (1.75C)");
+            reset_pulse_c(s_touch_asleep);
+            ESP_LOGI(TAG, "%s", s_touch_asleep ? "panel and touch reset on GPIO1, GPIO2 (1.75C)"
+                                               : "panel reset on GPIO1 (1.75C)");
+        } else if (s_touch_asleep) {
+            touch_reset();
+        }
+        if (s_touch_asleep) {
+            s_touch_asleep = false;
+            if (esp_lcd_touch_read_data(s_touch) == ESP_OK) {
+                ESP_LOGI(TAG, "touch awake");
+            } else {
+                ESP_LOGW(TAG, "touch did not answer after its reset");
+            }
         }
         /* Out of deep standby the panel is reset and initialised again: its RAM is gone. */
         log_if_failed("panel wake", esp_lcd_panel_disp_sleep(s_panel, false));
         bsp_display_brightness_set(0);   /* its init sequence may light it with stale RAM */
         log_if_failed("display on", esp_lcd_panel_disp_on_off(s_panel, true));
         /*
-         * A finger that woke the screen must not also press what is under it:
-         * LVGL resumes once it is lifted (or after a second).
+         * A finger resting on the screen as a button wakes it must not press
+         * what is under it: LVGL resumes once it is lifted (or after a second).
          */
-        for (int i = 0; i < 50 && board_touch_pressed(); i++) {
+        for (int i = 0; i < 50 && touch_pressed(); i++) {
             vTaskDelay(pdMS_TO_TICKS(20));
         }
         esp_lv_adapter_resume();
