@@ -42,13 +42,14 @@ Some notes on how it behaves:
   speaker (the board has no buzzer and no vibration motor). It stops when you
   press PWR, press BOOT or touch the screen. If nobody stops it, it gives up
   after a minute. If the screen was off, the alarm turns it back on.
-- **With the screen off**, BOOT, PWR or a touch turns it back on, and so does
-  the timer running out. A PWR press that wakes the screen does nothing else,
-  so you never start or stop a clock you cannot see. The boot log says each
-  time why the screen went off or on (`display off: BOOT`,
-  `display on: touch`).
+- **With the screen off**, only BOOT or PWR turns it back on, and so does
+  the timer running out. A touch does nothing: the touch chip sleeps with the
+  screen and is reset when it comes back on. A PWR press that wakes the screen
+  does nothing else, so you never start or stop a clock you cannot see. The
+  boot log says each time why the screen went off or on (`display off: BOOT`,
+  `display on: PWR`, then `touch awake`).
 - **To save power with the screen off**, the panel is put into deep standby with its
-  brightness at 0. The CPU drops from 240 MHz to 40–80 MHz and light-sleeps
+  brightness at 0 and the touch chip into deep sleep. The CPU drops from 240 MHz to 40–80 MHz and light-sleeps
   between 50 ms button checks. The clocks run from the chip's timer, which
   keeps time through light sleep.
 - **The timer's set time** is remembered across power-offs. It is saved when

@@ -109,10 +109,6 @@ static void control_task(void *arg)
         if (pwr_woke) {
             ev = GS_NONE;
         }
-        if (!display_on && !wake && board_touch_pressed()) {
-            wake = true;
-            why = "touch";
-        }
 
         board_lock();
         switch (ev) {
