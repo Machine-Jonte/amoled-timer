@@ -11,7 +11,7 @@ menu "AMOLED timer"
     config TIMER_BRIGHTNESS
         int "Display brightness, percent"
         range 10 100
-        default 80
+        default 50
 
     config TIMER_ALARM_VOLUME
         int "Alarm volume, percent"
