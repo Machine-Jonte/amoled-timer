@@ -76,6 +76,7 @@ static void control_task(void *arg)
     gesture_init(&pwr);
     timekeeper_t before_single = s_tk;   /* undone when the press turns out to be a double */
     bool have_before = false;
+    bool pwr_woke = false;               /* the PWR gesture that woke the screen: ignored */
     bool boot_was_down = board_boot_pressed();
     bool was_ringing = false;
     bool was_running_timer = false;
@@ -85,11 +86,33 @@ static void control_task(void *arg)
         int64_t now = now_us();
         bool display_on = board_display_is_on();
         bool wake = false;
+        const char *why = NULL;
 
         gs_event_t ev = gesture_update(&pwr, board_pwr_pressed(), now);
         bool boot_down = board_boot_pressed();
         bool boot_press = boot_down && !boot_was_down;
         boot_was_down = boot_down;
+
+        /*
+         * With the screen off, a PWR press only wakes it: starting or stopping
+         * a clock you cannot see is a surprise. The rest of that gesture (a
+         * second press, a hold) is ignored too.
+         */
+        if (pwr_woke && !gesture_busy(&pwr)) {
+            pwr_woke = false;
+        }
+        if (ev == GS_SINGLE && !display_on) {
+            pwr_woke = true;
+            wake = true;
+            why = "PWR";
+        }
+        if (pwr_woke) {
+            ev = GS_NONE;
+        }
+        if (!display_on && !wake && board_touch_pressed()) {
+            wake = true;
+            why = "touch";
+        }
 
         board_lock();
         switch (ev) {
@@ -120,15 +143,19 @@ static void control_task(void *arg)
         if (boot_press) {
             if (tk_ringing(&s_tk)) {
                 tk_dismiss(&s_tk);
-            } else {
-                wake = !display_on;
+            } else if (!display_on) {
+                wake = true;
+                why = "BOOT";
             }
         }
 
         if (tk_tick(&s_tk, now) == TK_EVT_EXPIRED) {
             ESP_LOGI(TAG, "timer expired");
             have_before = false;
-            wake = wake || !display_on;
+            if (!display_on && !wake) {
+                wake = true;
+                why = "timer expired";
+            }
         }
 
         bool ringing = tk_ringing(&s_tk);
@@ -155,7 +182,7 @@ static void control_task(void *arg)
         was_running_timer = running_timer;
 
         if (wake) {
-            board_display_set(true);
+            board_display_set(true, why);
             if (board_lock()) {
                 ui_sync_preset();
                 ui_refresh();
@@ -163,7 +190,7 @@ static void control_task(void *arg)
             }
             battery_at = 0;
         } else if (boot_press && display_on && !ringing) {
-            board_display_set(false);
+            board_display_set(false, "BOOT");
         }
 
         if (board_display_is_on() && now - battery_at >= BATTERY_US) {
