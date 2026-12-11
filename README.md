@@ -104,7 +104,7 @@ idf.py merge-bin -o amoled-timer-merged.bin   # the single image, in build/
 
 The settings are under `idf.py menuconfig` → *AMOLED timer*:
 
-- brightness (default 80 %);
+- brightness (default 50 %);
 - alarm volume (default 80 %);
 - power-off hold time (default 6 s);
 - light sleep while the screen is off (default on).

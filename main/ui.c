@@ -5,9 +5,10 @@
 
 #include "lvgl.h"
 
-LV_FONT_DECLARE(font_light_136);
 LV_FONT_DECLARE(font_light_96);
+LV_FONT_DECLARE(font_light_72);
 LV_FONT_DECLARE(font_light_56);
+LV_FONT_DECLARE(font_light_40);
 LV_FONT_DECLARE(font_regular_22);
 
 #define SCREEN        466
@@ -28,7 +29,6 @@ static ui_callbacks_t s_cb;
 
 static lv_obj_t *s_root;       /* holds everything; shifted against burn-in */
 static lv_obj_t *s_arc;        /* timer progress around the edge */
-static lv_obj_t *s_mode;
 static lv_obj_t *s_digits_row;
 static lv_obj_t *s_digits;
 static lv_obj_t *s_tenths;
@@ -187,18 +187,15 @@ void ui_init(const timekeeper_t *tk, const ui_callbacks_t *cb)
     lv_obj_set_style_arc_color(s_arc, C_ACCENT, LV_PART_INDICATOR);
     lv_obj_set_style_arc_rounded(s_arc, false, LV_PART_INDICATOR);
 
-    s_mode = label(s_root, &font_regular_22, C_DIM);
-    lv_obj_set_style_text_letter_space(s_mode, 4, 0);
-    lv_obj_align(s_mode, LV_ALIGN_CENTER, 0, -128);
-
     /* Big digits and, for the stopwatch under an hour, smaller tenths on the same baseline. */
     s_digits_row = bare(s_root);
     lv_obj_set_size(s_digits_row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(s_digits_row, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(s_digits_row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
     lv_obj_align(s_digits_row, LV_ALIGN_CENTER, 0, -6);
-    s_digits = label(s_digits_row, &font_light_136, C_TEXT);
-    s_tenths = label(s_digits_row, &font_light_56, C_SOFT);
+    s_digits = label(s_digits_row, &font_light_96, C_TEXT);
+    s_tenths = label(s_digits_row, &font_light_40, C_SOFT);
+    lv_obj_set_style_pad_bottom(s_tenths, font_light_96.base_line - font_light_40.base_line, 0);
 
     s_wheels = bare(s_root);
     lv_obj_set_size(s_wheels, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
@@ -271,8 +268,6 @@ void ui_refresh(void)
     bool setting = timer && st == TK_IDLE;
     bool ringing = tk_ringing(tk);
 
-    set_text_if(s_mode, timer ? "TIMER" : "STOPWATCH");
-
     /* Digits */
     char digits[16], tenths[4];
     if (timer) {
@@ -282,11 +277,11 @@ void ui_refresh(void)
         tk_format(tk_stopwatch_us(tk, now), false, false, digits, sizeof(digits), tenths, sizeof(tenths));
     }
     if (strcmp(digits, s_last_digits) != 0) {
-        const lv_font_t *f = strlen(digits) > 5 ? &font_light_96 : &font_light_136;
+        const lv_font_t *f = strlen(digits) > 5 ? &font_light_72 : &font_light_96;
         if (lv_obj_get_style_text_font(s_digits, 0) != f) {
             lv_obj_set_style_text_font(s_digits, f, 0);
             /* Sit the tenths on the big digits' baseline. */
-            lv_obj_set_style_pad_bottom(s_tenths, f->base_line - font_light_56.base_line, 0);
+            lv_obj_set_style_pad_bottom(s_tenths, f->base_line - font_light_40.base_line, 0);
         }
         lv_label_set_text(s_digits, digits);
         strcpy(s_last_digits, digits);
