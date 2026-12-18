@@ -6,3 +6,5 @@ dist/
 test/build/
 .DS_Store
 tools/sim/build/
+tools/bean_preview/build/
+tools/bean_voice/build/

@@ -24,7 +24,7 @@ static void timer_to_idle(timekeeper_t *tk)
 
 void tk_press(timekeeper_t *tk, int64_t now_us)
 {
-    if (tk_dismiss(tk)) {
+    if (tk_dismiss(tk) || tk->mode == TK_MODE_BEAN) {
         return;
     }
     if (tk->mode == TK_MODE_STOPWATCH) {
@@ -60,7 +60,7 @@ void tk_press(timekeeper_t *tk, int64_t now_us)
 
 void tk_switch_mode(timekeeper_t *tk)
 {
-    tk->mode = tk->mode == TK_MODE_STOPWATCH ? TK_MODE_TIMER : TK_MODE_STOPWATCH;
+    tk->mode = (tk_mode_t)((tk->mode + 1) % TK_MODE_COUNT);
 }
 
 void tk_reset(timekeeper_t *tk, int64_t now_us)
@@ -69,7 +69,7 @@ void tk_reset(timekeeper_t *tk, int64_t now_us)
     if (tk->mode == TK_MODE_STOPWATCH) {
         tk->sw_state = TK_IDLE;
         tk->sw_accum_us = 0;
-    } else {
+    } else if (tk->mode == TK_MODE_TIMER) {
         timer_to_idle(tk);
     }
 }

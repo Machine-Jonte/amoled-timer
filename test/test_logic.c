@@ -107,12 +107,34 @@ static void test_clocks_independent(void)
     tk_switch_mode(&tk);
     tk_press(&tk, S(0));                          /* timer running */
     tk_switch_mode(&tk);
+    CHECK(tk.mode == TK_MODE_BEAN);
+    tk_switch_mode(&tk);
     tk_press(&tk, S(1));                          /* stopwatch running too */
     CHECK(tk.mode == TK_MODE_STOPWATCH);
     CHECK(tk_tick(&tk, S(5)) == TK_EVT_EXPIRED);
     CHECK(tk.mode == TK_MODE_TIMER);              /* the alarm brings its clock to the front */
     CHECK(tk.sw_state == TK_RUNNING);
     CHECK(tk_stopwatch_us(&tk, S(6)) == S(5));
+}
+
+static void test_bean_mode(void)
+{
+    timekeeper_t tk;
+    tk_init(&tk, 5);
+    tk_switch_mode(&tk);
+    tk_press(&tk, S(0));                          /* timer running */
+    tk_switch_mode(&tk);
+    CHECK(tk.mode == TK_MODE_BEAN);
+    tk_press(&tk, S(1));                          /* PWR with Bean on screen: nothing */
+    tk_reset(&tk, S(1));
+    CHECK(tk.tm_state == TK_RUNNING && tk.sw_state == TK_IDLE);
+    CHECK(tk_tick(&tk, S(5)) == TK_EVT_EXPIRED);
+    CHECK(tk.mode == TK_MODE_TIMER);              /* the alarm takes the screen from Bean */
+    tk_switch_mode(&tk);
+    tk_press(&tk, S(6));                          /* ...and PWR still dismisses it */
+    CHECK(tk.tm_state == TK_IDLE);
+    tk_switch_mode(&tk);
+    CHECK(tk.mode == TK_MODE_STOPWATCH);          /* Bean -> stopwatch closes the cycle */
 }
 
 /* Feed a pressed/released level, sampled every step_ms, and collect the events. */
@@ -140,8 +162,19 @@ static void test_gestures(void)
     n = run(&g, &now, true, 120, 20, ev, 0);
     CHECK(n == 1 && ev[0] == GS_SINGLE);
     n = run(&g, &now, false, 1000, 20, ev, n);
-    CHECK(n == 1);
+    CHECK(n == 2 && ev[1] == GS_SINGLE_DONE);
     CHECK(!gesture_busy(&g));
+
+    /* SINGLE_DONE waits for the double gap after the release, no longer. */
+    n = run(&g, &now, true, 100, 20, ev, 0);
+    int64_t released = now;
+    gs_event_t e = GS_NONE;
+    while (e != GS_SINGLE_DONE && now - released < S(2)) {
+        e = gesture_update(&g, false, now);
+        now += MS(20);
+    }
+    CHECK(e == GS_SINGLE_DONE);
+    CHECK(now - released > GS_DOUBLE_GAP_US && now - released <= GS_DOUBLE_GAP_US + MS(60));
 
     /* A double press: SINGLE, then DOUBLE on the second press. */
     n = run(&g, &now, true, 100, 20, ev, 0);
@@ -155,21 +188,23 @@ static void test_gestures(void)
     n = run(&g, &now, false, 500, 20, ev, n);
     n = run(&g, &now, true, 100, 20, ev, n);
     n = run(&g, &now, false, 500, 20, ev, n);
-    CHECK(n == 2 && ev[0] == GS_SINGLE && ev[1] == GS_SINGLE);
+    CHECK(n == 4 && ev[0] == GS_SINGLE && ev[1] == GS_SINGLE_DONE && ev[2] == GS_SINGLE &&
+          ev[3] == GS_SINGLE_DONE);
 
     /* A hold: SINGLE, then LONG once, and the release starts no double. */
     n = run(&g, &now, true, 2000, 20, ev, 0);
     n = run(&g, &now, false, 100, 20, ev, n);
     n = run(&g, &now, true, 100, 20, ev, n);
     n = run(&g, &now, false, 500, 20, ev, n);
-    CHECK(n == 3 && ev[0] == GS_SINGLE && ev[1] == GS_LONG && ev[2] == GS_SINGLE);
+    CHECK(n == 4 && ev[0] == GS_SINGLE && ev[1] == GS_LONG && ev[2] == GS_SINGLE &&
+          ev[3] == GS_SINGLE_DONE);           /* a hold never reports SINGLE_DONE */
 
     /* Contact bounce (a 10 ms gap) is not a second press. */
     n = run(&g, &now, true, 60, 10, ev, 0);
     n = run(&g, &now, false, 10, 10, ev, n);
     n = run(&g, &now, true, 60, 10, ev, n);
     n = run(&g, &now, false, 600, 10, ev, n);
-    CHECK(n == 1 && ev[0] == GS_SINGLE);
+    CHECK(n == 2 && ev[0] == GS_SINGLE && ev[1] == GS_SINGLE_DONE);
 
     /* At the display-off poll rate (50 ms) a double press is still seen. */
     n = run(&g, &now, true, 100, 50, ev, 0);
@@ -185,6 +220,7 @@ int main(void)
     test_stopwatch();
     test_timer();
     test_clocks_independent();
+    test_bean_mode();
     test_gestures();
     if (failures) {
         printf("%d check(s) failed\n", failures);

@@ -15,20 +15,47 @@ Built on ESP-IDF 5.5 and LVGL 9, starting from Waveshare's board support package
 | Input | What it does |
 |---|---|
 | **PWR**, one press | Start / pause the clock on screen. If the alarm is ringing, it stops the alarm. |
-| **PWR**, two quick presses | Switch between **stopwatch** (the default) and **timer**. |
+| **PWR**, two quick presses | Just two presses: start and pause again (no mode switch any more). |
 | **PWR**, hold 1.2 s | Reset the clock on screen (stopwatch to 00:00, timer back to its set time). |
 | **PWR**, hold 6 s | **Power off.** The AXP2101 power chip does this. Hold PWR for about a second to turn it on again. |
 | **BOOT**, one press | Screen off / on. The clocks keep running. If the alarm is ringing, it stops the alarm. |
+| **BOOT**, two quick presses | Next mode: **stopwatch** (the default) → **timer** → **Bean** → stopwatch. |
+| In **Bean** | PWR (one press): Bean answers now (see below). It still stops the alarm. The clocks keep running underneath. |
 | Touch: wheels | Timer only, when it is not running: turn the H : M : S wheels to set the time. |
 | Touch: **Reset** | Shown while the clock is paused. |
 | Touch: anywhere | While the alarm rings: stops it. |
 
 Some notes on how it behaves:
 
-- **One press acts straight away**, on press-down, so start and stop are exact.
-  This means a double press first starts (or pauses) the clock for a moment.
-  The second press then undoes that and switches mode, so nothing is left
-  running by mistake.
+- **One PWR press acts straight away**, on press-down, so start and stop are
+  exact. Modes moved to BOOT so that PWR never has to wait to see whether a
+  second press follows.
+- **BOOT waits instead**: one press turns the screen off only once the 350 ms
+  for a second press has passed, so a double press switches mode without the
+  screen blinking off. A BOOT press that wakes the screen, or stops the alarm,
+  does only that.
+- **Bean** is AppFold's coral bean, listening through the board's microphone
+  (ES7210). A soft membrane around the edge of the screen breathes slowly when
+  it is quiet and bulges and ripples with the sound: low sound pushes it in, in
+  slow lobes, high sound makes it shimmer. Bean breathes, blinks and looks down
+  while it listens. It is drawn by hand (`main/bean.c`, not LVGL) at a steady
+  30 fps, sending only the ring and the bean to the panel; the mic is open only
+  while Bean is on screen, and BOOT turns it all off like any other mode.
+  `tools/bean_preview/build.sh` renders the demo below on a computer to
+  `dist/bean.mp4` (with Bean's reply as its sound) and `dist/bean.gif`.
+- **Bean answers, once**: for a film, Bean plays a reply recorded in the
+  firmware ("Done. A quiz for up to eight, with live scores on everyone's
+  phone. I've sent your friends the invite."). After someone has talked for a
+  while and the room has then been quiet for a second, Bean thinks for 1.3 s
+  (its eyes look up and aside, one soft swell goes round the membrane), then
+  speaks through the speaker, its membrane moved by its own voice, and listens
+  again. It answers by itself once each time it comes on screen: BOOT off and
+  on again (or leaving Bean and coming back) arms it for another take. A PWR
+  press in Bean makes it answer at once, whether it has answered or not.
+  The voice is `main/bean_voice.c`, 5.7 s of 16 kHz mono (178 KB of flash),
+  made from `tools/bean_voice/reply.wav` (Qwen3-TTS VoiceDesign, the "warm" voice of
+  `design.py`) with `python3 tools/bean_voice/make_voice.py tools/bean_voice/reply.wav`;
+  another wav in its place gives Bean another voice.
 - **Both clocks keep running in the background.** A timer that is counting down
   still rings while the stopwatch is on screen, and the stopwatch keeps counting
   while you set a timer. When the timer ends, the screen jumps to the timer.
@@ -140,8 +167,12 @@ uses [ESP Web Tools](https://esphome.github.io/esp-web-tools/).
 |---|---|
 | `main/app.c` | The controller: buttons → timekeeper, alarm, screen power, the saved timer time |
 | `main/timekeeper.c` | Stopwatch and timer state (pure C, tested) |
-| `main/gesture.c` | One / two quick / long presses of PWR (pure C, tested) |
+| `main/gesture.c` | One / two quick / long presses of PWR and BOOT (pure C, tested) |
+| `main/bean.c` | Bean and its membrane, pixel by pixel (pure C, also built by `tools/bean_preview`) |
+| `main/bean_mode.c` | Bean on the panel: its own 30 fps task, LVGL set aside meanwhile |
+| `main/bean_voice.c` | Bean's reply, 16 kHz PCM, and its envelope for the membrane (made by `tools/bean_voice/make_voice.py`) |
+| `main/mic.c` | The ES7210 microphone as low / high / overall levels |
 | `main/board.c` | Buttons (PWR through the TCA9554, BOOT on GPIO0), AXP2101, display and touch, power management |
 | `main/ui.c` | The LVGL screen |
-| `main/beeper.c` | The alarm beeps through the ES8311 codec and speaker |
+| `main/beeper.c` | The alarm beeps, and Bean's reply, through the ES8311 codec and speaker |
 | `main/fonts/` | Roboto Light / Regular as LVGL fonts (SIL Open Font License, `OFL-Roboto.txt`) |

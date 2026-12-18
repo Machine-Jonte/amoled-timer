@@ -262,6 +262,12 @@ void ui_refresh(void)
         return;
     }
     const timekeeper_t *tk = s_tk;
+    /* Bean draws the screen itself (bean_mode.c); the timer hides underneath. */
+    bool bean = tk->mode == TK_MODE_BEAN;
+    set_hidden(s_root, bean);
+    if (bean) {
+        return;
+    }
     int64_t now = s_cb.now_us();
     bool timer = tk->mode == TK_MODE_TIMER;
     tk_state_t st = timer ? tk->tm_state : tk->sw_state;

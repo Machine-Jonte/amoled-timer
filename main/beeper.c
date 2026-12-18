@@ -108,3 +108,35 @@ void beeper_alarm(bool on)
         xTaskNotifyGive(s_task);
     }
 }
+
+bool beeper_say(const int16_t *pcm, int n, int rate, volatile int *played, const volatile bool *go)
+{
+    if (!s_codec || s_on) {
+        return false;
+    }
+    esp_codec_dev_sample_info_t fs = {
+        .bits_per_sample = 16,
+        .channel = 1,
+        .sample_rate = rate,
+    };
+    if (esp_codec_dev_open(s_codec, &fs) != ESP_CODEC_DEV_OK) {
+        ESP_LOGW(TAG, "codec open failed");
+        return false;
+    }
+    esp_codec_dev_set_out_vol(s_codec, CONFIG_TIMER_ALARM_VOLUME);
+    const int chunk = rate / 50;
+    int i = 0;
+    while (i < n && *go) {
+        int k = n - i < chunk ? n - i : chunk;
+        esp_codec_dev_write(s_codec, (void *)(pcm + i), k * sizeof(int16_t));
+        i += k;
+        *played = i;
+    }
+    /* Silence behind it (more than the DMA ring holds), so no words repeat. */
+    static int16_t zero[CHUNK];
+    for (int z = 0; z < 5; z++) {
+        esp_codec_dev_write(s_codec, zero, sizeof(zero));
+    }
+    esp_codec_dev_close(s_codec);
+    return i == n;
+}

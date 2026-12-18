@@ -1,5 +1,6 @@
 #include "app.h"
 
+#include "bean_mode.h"
 #include "beeper.h"
 #include "board.h"
 #include "esp_log.h"
@@ -72,12 +73,11 @@ static void on_preset(int32_t seconds)
 
 static void control_task(void *arg)
 {
-    gesture_t pwr;
+    gesture_t pwr, boot;
     gesture_init(&pwr);
-    timekeeper_t before_single = s_tk;   /* undone when the press turns out to be a double */
-    bool have_before = false;
-    bool pwr_woke = false;               /* the PWR gesture that woke the screen: ignored */
-    bool boot_was_down = board_boot_pressed();
+    gesture_init(&boot);
+    bool pwr_ignore = false;   /* the rest of this PWR gesture does nothing (it woke the screen) */
+    bool boot_ignore = false;  /* the same for BOOT (it woke the screen or silenced the alarm) */
     bool was_ringing = false;
     bool was_running_timer = false;
     int64_t battery_at = 0;
@@ -86,68 +86,92 @@ static void control_task(void *arg)
         int64_t now = now_us();
         bool display_on = board_display_is_on();
         bool wake = false;
+        bool boot_off = false;
         const char *why = NULL;
 
         gs_event_t ev = gesture_update(&pwr, board_pwr_pressed(), now);
-        bool boot_down = board_boot_pressed();
-        bool boot_press = boot_down && !boot_was_down;
-        boot_was_down = boot_down;
+        gs_event_t bev = gesture_update(&boot, board_boot_pressed(), now);
 
         /*
-         * With the screen off, a PWR press only wakes it: starting or stopping
-         * a clock you cannot see is a surprise. The rest of that gesture (a
+         * With the screen off, a press only wakes it: starting or stopping a
+         * clock you cannot see is a surprise. The rest of that gesture (a
          * second press, a hold) is ignored too.
          */
-        if (pwr_woke && !gesture_busy(&pwr)) {
-            pwr_woke = false;
+        if (pwr_ignore && !gesture_busy(&pwr)) {
+            pwr_ignore = false;
+        }
+        if (boot_ignore && !gesture_busy(&boot)) {
+            boot_ignore = false;
         }
         if (ev == GS_SINGLE && !display_on) {
-            pwr_woke = true;
+            pwr_ignore = true;
             wake = true;
             why = "PWR";
         }
-        if (pwr_woke) {
+        if (pwr_ignore) {
             ev = GS_NONE;
         }
 
         board_lock();
+        /*
+         * PWR: every press acts at once, a quick second press included (two
+         * presses are start + pause, nothing more). A press that silences the
+         * alarm ends there, so tapping it away cannot restart the timer.
+         */
         switch (ev) {
         case GS_SINGLE:
+        case GS_DOUBLE:
             if (tk_ringing(&s_tk)) {
                 tk_dismiss(&s_tk);
-                have_before = false;
+                pwr_ignore = true;
+            } else if (s_tk.mode == TK_MODE_BEAN) {
+                bean_mode_cue(); /* Bean answers now, for a retake */
             } else {
-                before_single = s_tk;
-                have_before = true;
                 tk_press(&s_tk, now);
             }
             break;
-        case GS_DOUBLE:
-            if (have_before) {
-                s_tk = before_single;
-            }
-            have_before = false;
-            tk_switch_mode(&s_tk);
-            break;
         case GS_LONG:
-            have_before = false;
             tk_reset(&s_tk, now);
             break;
         default:
             break;
         }
-        if (boot_press) {
-            if (tk_ringing(&s_tk)) {
-                tk_dismiss(&s_tk);
-            } else if (!display_on) {
-                wake = true;
-                why = "BOOT";
+        /*
+         * BOOT: a press silences the alarm or wakes the screen at once. With the
+         * screen on, a double press shows the next screen (stopwatch, timer,
+         * Bean); a single press turns the screen off once it is clear no second
+         * press follows, so a double press never blanks it.
+         */
+        if (!boot_ignore) {
+            switch (bev) {
+            case GS_SINGLE:
+                if (tk_ringing(&s_tk)) {
+                    tk_dismiss(&s_tk);
+                    boot_ignore = true;
+                } else if (!display_on) {
+                    wake = true;
+                    why = "BOOT";
+                    boot_ignore = true;
+                }
+                break;
+            case GS_DOUBLE:
+                tk_switch_mode(&s_tk);
+                break;
+            case GS_SINGLE_DONE:
+            case GS_LONG:
+                boot_off = display_on && !tk_ringing(&s_tk);
+                boot_ignore = true;
+                break;
+            default:
+                break;
             }
+        } else {
+            bev = GS_NONE;
         }
 
         if (tk_tick(&s_tk, now) == TK_EVT_EXPIRED) {
             ESP_LOGI(TAG, "timer expired");
-            have_before = false;
+            boot_off = false;
             if (!display_on && !wake) {
                 wake = true;
                 why = "timer expired";
@@ -157,17 +181,22 @@ static void control_task(void *arg)
         bool ringing = tk_ringing(&s_tk);
         bool running_timer = s_tk.tm_state == TK_RUNNING;
         int32_t preset = s_tk.tm_preset_s;
+        bool bean = s_tk.mode == TK_MODE_BEAN;
         if (ringing != was_ringing && !ringing && display_on) {
             ui_sync_preset();
         }
-        if (display_on && (ev != GS_NONE || boot_press)) {
-            if (ev == GS_LONG || ev == GS_DOUBLE) {
+        if (display_on && (ev != GS_NONE || bev != GS_NONE)) {
+            if (ev == GS_LONG || bev == GS_DOUBLE) {
                 ui_sync_preset();
             }
             ui_refresh();
         }
         board_unlock();
 
+        /* Bean lets go of the panel and the mic before anything else uses them. */
+        if (!bean || boot_off) {
+            bean_mode_set(false);
+        }
         if (ringing != was_ringing) {
             beeper_alarm(ringing);
             was_ringing = ringing;
@@ -185,9 +214,10 @@ static void control_task(void *arg)
                 board_unlock();
             }
             battery_at = 0;
-        } else if (boot_press && display_on && !ringing) {
+        } else if (boot_off) {
             board_display_set(false, "BOOT");
         }
+        bean_mode_set(bean && board_display_is_on());
 
         if (board_display_is_on() && now - battery_at >= BATTERY_US) {
             int pct = 0;
@@ -200,7 +230,8 @@ static void control_task(void *arg)
             battery_at = now;
         }
 
-        vTaskDelay(pdMS_TO_TICKS(board_display_is_on() || gesture_busy(&pwr) ? POLL_ON_MS : POLL_OFF_MS));
+        bool busy = gesture_busy(&pwr) || gesture_busy(&boot);
+        vTaskDelay(pdMS_TO_TICKS(board_display_is_on() || busy ? POLL_ON_MS : POLL_OFF_MS));
     }
 }
 
@@ -215,7 +246,8 @@ void app_start(void)
     tk_init(&s_tk, s_saved_preset);
 
     ESP_ERROR_CHECK(board_init());
-    if (!board_display_start()) {
+    lv_display_t *disp = board_display_start();
+    if (!disp) {
         ESP_LOGE(TAG, "display start failed");
     }
     const ui_callbacks_t cb = {
@@ -229,5 +261,6 @@ void app_start(void)
         board_unlock();
     }
     beeper_init();
+    bean_mode_init(disp);
     xTaskCreate(control_task, "control", 4096, NULL, 5, NULL);
 }
