@@ -28,7 +28,9 @@ gs_event_t gesture_update(gesture_t *g, bool pressed, int64_t now_us)
     }
 
     if (g->phase == GS_PHASE_WAIT_SECOND && now_us - g->released_at > GS_DOUBLE_GAP_US) {
+        /* A press arriving in this same poll is seen as a new press next poll. */
         g->phase = GS_PHASE_IDLE;
+        return GS_SINGLE_DONE;
     }
 
     switch (g->phase) {

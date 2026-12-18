@@ -7,6 +7,10 @@
  * the release, GS_DOUBLE is reported: the caller undoes what the first press
  * did and acts on the double press instead. Holding the first press for
  * GS_LONG_US reports GS_LONG (while still held).
+ *
+ * A caller that must not act until it knows the press stays single (BOOT turns
+ * the screen off) waits for GS_SINGLE_DONE: reported once the gap after a short
+ * single press closes with no second press.
  */
 #pragma once
 
@@ -22,6 +26,7 @@ typedef enum {
     GS_SINGLE,
     GS_DOUBLE,
     GS_LONG,
+    GS_SINGLE_DONE, /* the single press stayed single (no double, no long) */
 } gs_event_t;
 
 typedef enum {

@@ -14,6 +14,8 @@
 typedef enum {
     TK_MODE_STOPWATCH = 0,
     TK_MODE_TIMER,
+    TK_MODE_BEAN,      /* no clock: Bean listens (both clocks keep counting) */
+    TK_MODE_COUNT,
 } tk_mode_t;
 
 typedef enum {
@@ -50,11 +52,12 @@ typedef enum {
 
 void tk_init(timekeeper_t *tk, int32_t preset_s);
 
-/* PWR single press: start / pause the clock on screen; dismisses an alarm. */
+/* PWR single press: start / pause the clock on screen; dismisses an alarm.
+ * With Bean on screen it only dismisses. */
 void tk_press(timekeeper_t *tk, int64_t now_us);
-/* PWR double press: show the other clock. */
+/* BOOT double press: the next screen, stopwatch -> timer -> Bean -> stopwatch. */
 void tk_switch_mode(timekeeper_t *tk);
-/* Back to zero (stopwatch) or back to the set time (timer). */
+/* Back to zero (stopwatch) or back to the set time (timer); nothing for Bean. */
 void tk_reset(timekeeper_t *tk, int64_t now_us);
 /* Silence a ringing timer; it goes back to its set time. */
 bool tk_dismiss(timekeeper_t *tk);
