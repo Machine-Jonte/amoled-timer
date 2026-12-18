@@ -124,6 +124,8 @@ static void control_task(void *arg)
             if (tk_ringing(&s_tk)) {
                 tk_dismiss(&s_tk);
                 pwr_ignore = true;
+            } else if (s_tk.mode == TK_MODE_BEAN) {
+                bean_mode_cue(); /* Bean answers now, for a retake */
             } else {
                 tk_press(&s_tk, now);
             }

@@ -67,6 +67,8 @@ static float s_cov[BOXW + 2];
 static float s_t_prev = -1.0f;
 static spring_t s_lvl, s_low, s_high;
 static float s_attn;           /* 0..1: listening, eyes down */
+static float s_think, s_speak; /* 0..1: easing into and out of those poses */
+static float s_orbit;          /* where the thinking bulge is, radians */
 static float s_ph_low, s_ph_high;
 
 static inline float clampf(float v, float lo, float hi)
@@ -188,7 +190,7 @@ bool bean_init(void *(*alloc)(size_t))
     }
     s_t_prev = -1.0f;
     s_lvl = s_low = s_high = (spring_t){0};
-    s_attn = 0.0f;
+    s_attn = s_think = s_speak = s_orbit = 0.0f;
     s_inner64 = s_inner_prev64 = (int)(R_MIN * 64) - 64 * 64;
     return true;
 }
@@ -238,7 +240,7 @@ static void membrane_colour(float d, float level, float glow, float sigma, float
     mix3(out, in, m, clampf(d + 0.5f, 0.0f, 1.0f));
 }
 
-void bean_frame(float t, const bean_sound_t *sound)
+void bean_frame(float t, const bean_sound_t *sound, bean_pose_t pose)
 {
     float dt = s_t_prev < 0 ? 0.0f : clampf(t - s_t_prev, 0.0f, 0.1f);
     s_t_prev = t;
@@ -248,7 +250,13 @@ void bean_frame(float t, const bean_sound_t *sound)
     spring_step(&s_high, clampf(sound->high, 0, 1), 3.2f, 0.6f, dt);
     float L = clampf(s_lvl.x, -0.2f, 1.3f), lo = clampf(s_low.x, -0.2f, 1.3f), hi = clampf(s_high.x, -0.2f, 1.3f);
     float Lp = clampf(L, 0, 1);
-    s_attn += ((sound->level > 0.06f ? 1.0f : 0.0f) - s_attn) * clampf(dt / (sound->level > 0.06f ? 0.25f : 1.6f), 0, 1);
+    bool heard = pose == BEAN_LISTEN && sound->level > 0.06f;
+    s_attn += ((heard ? 1.0f : 0.0f) - s_attn) * clampf(dt / (heard ? 0.25f : 1.6f), 0, 1);
+    s_think += ((pose == BEAN_THINK ? 1.0f : 0.0f) - s_think) * clampf(dt / 0.3f, 0, 1);
+    s_speak += ((pose == BEAN_SPEAK ? 1.0f : 0.0f) - s_speak) * clampf(dt / 0.3f, 0, 1);
+    if (s_think > 0.01f) {
+        s_orbit += dt * 2.0f * PI_F / 1.1f;
+    }
     s_ph_low += dt * (0.5f + 1.2f * Lp);
     s_ph_high += dt * (2.0f + 5.0f * clampf(hi, 0, 1));
 
@@ -265,6 +273,12 @@ void bean_frame(float t, const bean_sound_t *sound)
         r -= lo * 38.0f * (0.2f + 0.8f * lobes * lobes);
         r -= hi * (5.0f * wave(i, 11, -s_ph_high) + 3.5f * wave(i, 7, 0.8f * s_ph_high + 1.0f) + 5.0f);
         r -= L * 5.0f;
+        if (s_think > 0.01f) {
+            /* Thinking: one soft swell travels round the edge, about once a second. */
+            float q = 0.5f + 0.5f * wave(i, 1, 0.5f * PI_F - s_orbit);
+            q *= q;
+            r -= s_think * (1.5f + 11.0f * q * q);
+        }
         r = clampf(r, R_MIN, R0 + 8.0f);
         int r64 = (int)(r * 64.0f);
         s_r[i] = r64;
@@ -274,7 +288,7 @@ void bean_frame(float t, const bean_sound_t *sound)
     }
     s_r[NA] = s_r[0];
 
-    float glow = 0.07f + 0.38f * Lp + 0.03f * breath;
+    float glow = 0.07f + 0.38f * Lp + 0.03f * breath + 0.06f * s_think;
     float sigma = 4.0f + 10.0f * Lp;
     s_inner_prev64 = s_inner64;
     s_inner64 = rmin - (int)((3.0f * sigma + 2.0f) * 64.0f);
@@ -317,14 +331,19 @@ void bean_frame(float t, const bean_sound_t *sound)
         }
     }
 
-    /* Eyes: capsules that blink every 4.2 s and look down while listening. */
+    /*
+     * Eyes: capsules that blink every 4.2 s and look down while listening, up
+     * and aside, a little narrowed, while thinking, and at you while speaking.
+     */
     float w = 0.085f * BEAN_S, h = 1.15f * w;
     float ph = fmodf(t, 4.2f);
     if (ph < 0.12f) {
         h *= 1.0f - 0.85f * sinf(PI_F * ph / 0.12f);
     }
-    float glance = 0.012f * BEAN_S * sinf(t * 0.23f) * sinf(t * 0.37f + 0.6f);
-    float ex = 0.5f - 0.04f, ey = 0.5f - 0.06f + 0.05f * s_attn;
+    h *= 1.0f - 0.12f * s_think;
+    float glance = 0.012f * BEAN_S * sinf(t * 0.23f) * sinf(t * 0.37f + 0.6f) * clampf(1.0f - s_think - s_speak, 0, 1);
+    glance += 0.035f * BEAN_S * s_think;
+    float ex = 0.5f - 0.04f, ey = 0.5f - 0.06f + 0.05f * s_attn - 0.05f * s_think - 0.015f * s_speak;
     float gap = (0.085f + 0.1f) / 2.0f;
     for (int k = 0; k < 2; k++) {
         float u = ex + (k ? gap : -gap);

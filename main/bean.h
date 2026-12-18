@@ -25,11 +25,21 @@ typedef struct {
     float high;
 } bean_sound_t;
 
+/* What Bean is doing: listening to the room, thinking, or speaking its reply. */
+typedef enum {
+    BEAN_LISTEN,
+    BEAN_THINK,
+    BEAN_SPEAK,
+} bean_pose_t;
+
 /* Builds the tables (about 220 KB from `alloc`, which may be slow memory). */
 bool bean_init(void *(*alloc)(size_t));
 
-/* The shape at t seconds, moved by the sound (call at a steady rate). */
-void bean_frame(float t, const bean_sound_t *sound);
+/*
+ * The shape at t seconds, moved by the sound (call at a steady rate): the
+ * room's while listening, Bean's own voice while speaking.
+ */
+void bean_frame(float t, const bean_sound_t *sound, bean_pose_t pose);
 
 /*
  * The parts of rows [y0, y1) that this frame (or the one before) draws, as
