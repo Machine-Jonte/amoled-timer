@@ -52,19 +52,24 @@ static const float OUTLINE[][2] = {
  * well above the eyes, which reach up to v 0.34 while thinking) and a pompom.
  */
 static const float CONE[][2] = {
-    {0.32f, 0.07f}, {0.38f, -0.06f}, {0.50f, -0.20f}, {0.66f, -0.27f}, {0.82f, -0.25f},
-    {0.94f, -0.17f}, {1.00f, -0.08f}, {0.90f, -0.12f}, {0.80f, -0.10f}, {0.84f, 0.07f},
-    {0.58f, 0.05f},
+    {0.24f, 0.10f}, {0.30f, -0.04f}, {0.44f, -0.17f}, {0.62f, -0.26f}, {0.80f, -0.26f},
+    {0.93f, -0.18f}, {1.00f, -0.08f}, {0.91f, -0.11f}, {0.84f, -0.08f}, {0.87f, 0.09f},
+    {0.60f, 0.10f},
 };
 /*
- * The brim follows the head round and ends a little outside Bean on both
- * sides, each end a rounded cap: one that stops inside the outline reads as
- * cut off, with Bean's coral edge carrying on past it.
+ * The cone is as wide as the brim, so the hat's sides rise from the brim's
+ * ends: a cone narrower than the head reads as a cap balanced on top.
+ *
+ * The brim is the cuff round the head, seen a little from the front: its
+ * lower edge bows down across the forehead rather than following the crown,
+ * and it ends just outside Bean on both sides in rounded caps, high on the
+ * head. A cap that stops inside the outline reads as cut off, one that runs
+ * down the sides as drooping.
  */
 static const float BRIM[][2] = {
-    {0.17f, 0.13f}, {0.27f, 0.03f}, {0.42f, -0.03f}, {0.60f, -0.05f}, {0.78f, -0.02f},
-    {0.90f, 0.06f}, {0.94f, 0.12f}, {0.90f, 0.18f}, {0.80f, 0.13f}, {0.60f, 0.08f},
-    {0.42f, 0.10f}, {0.30f, 0.15f}, {0.22f, 0.22f}, {0.15f, 0.21f},
+    {0.16f, 0.14f}, {0.24f, 0.04f}, {0.40f, -0.02f}, {0.60f, -0.03f}, {0.78f, 0.00f},
+    {0.90f, 0.07f}, {0.95f, 0.13f}, {0.91f, 0.19f}, {0.80f, 0.15f}, {0.60f, 0.13f},
+    {0.42f, 0.14f}, {0.30f, 0.18f}, {0.22f, 0.23f}, {0.14f, 0.22f},
 };
 #define HAT_SEG   8
 #define NCONE     ((int)(sizeof CONE / sizeof CONE[0]) * HAT_SEG)
@@ -73,6 +78,7 @@ static const float BRIM[][2] = {
 #define POM_V     (-0.10f)
 #define POM_R     0.055f
 #define HAT_TOP   (-0.27f)
+#define HAT_SHADE 8       /* px the brim's shadow falls below it */
 #define HAT_U0    0.06f   /* left of the brim's left end */
 #endif
 
@@ -106,8 +112,8 @@ static float s_cov[BOXW + 2];
 static float s_cone_pts[NCONE][2], s_brim_pts[NBRIM][2];
 static edge_t s_cone_e[NCONE], s_brim_e[NBRIM];
 static int s_ncone, s_nbrim;
-static float s_cone_cov[BOXW + 2], s_brim_cov[BOXW + 2];
-static float s_hat_y0, s_hat_y1, s_hat_x0, s_hat_x1;
+static float s_cone_cov[BOXW + 2], s_brim_cov[BOXW + 2], s_shade[BOXW + 2], s_tmp[BOXW + 2];
+static float s_hat_y0, s_hat_y1, s_hat_x0, s_hat_x1, s_brim_y0;
 static float s_pom_x, s_pom_y, s_pom_r;
 #endif
 
@@ -419,6 +425,7 @@ void bean_frame(float t, const bean_sound_t *sound, bean_pose_t pose)
     float ya, yb;
     s_ncone = make_edges(s_cone_pts, NCONE, sway, s_cone_e, &s_hat_y0, &s_hat_y1);
     s_nbrim = make_edges(s_brim_pts, NBRIM, 0.0f, s_brim_e, &ya, &yb);
+    s_brim_y0 = ya;
     s_hat_y0 = fminf(s_hat_y0, ya);
     s_hat_y1 = fmaxf(s_hat_y1, yb);
     const float pom[2] = {POM_U, POM_V};
@@ -586,7 +593,7 @@ static inline float eye_cover(float px, float py)
  * Cranberry, deeper than Bean's coral so the two never blur, and a warm
  * white, both lit from the top left like the body.
  */
-static void hat_row(int y, int xa, int xb, int x0, uint16_t *out)
+static void hat_row(int y, int xa, int xb, int x0, const float *bean_cov, uint16_t *out)
 {
     float red_lit[3], red_shade[3], white_lit[3], white_shade[3];
     hex(0xD8333D, red_lit);
@@ -603,6 +610,21 @@ static void hat_row(int y, int xa, int xb, int x0, uint16_t *out)
         coverage(s_cone_e, s_ncone, y, s_cone_cov);
     }
     coverage(s_brim_e, s_nbrim, y, s_brim_cov);
+    /*
+     * The brim's shadow on Bean: the brim's own shape a few pixels lower,
+     * fading the further it falls. Without it the hat looks stuck on, not
+     * worn; from one offset it reads as a second, darker edge.
+     */
+    if (bean_cov && y - 2 >= (int)s_brim_y0) {
+        memset(s_shade, 0, sizeof s_shade);
+        for (int d = 2; d <= HAT_SHADE; d += 2) {
+            const float wd = (HAT_SHADE + 2 - d) / (float)(HAT_SHADE * (HAT_SHADE + 2) / 4);
+            coverage(s_brim_e, s_nbrim, y - d, s_tmp);
+            for (int x = xa; x < xb; x++) {
+                s_shade[x - BX0] += wd * clampf(s_tmp[x - BX0], 0, 1);
+            }
+        }
+    }
     const int ha = xa > (int)s_hat_x0 ? xa : (int)s_hat_x0, hb = xb < (int)s_hat_x1 + 1 ? xb : (int)s_hat_x1 + 1;
     for (int x = ha; x < hb; x++) {
         float kc = cone ? clampf(s_cone_cov[x - BX0], 0, 1) : 0.0f;
@@ -613,11 +635,19 @@ static void hat_row(int y, int xa, int xb, int x0, uint16_t *out)
             dx = px - s_pom_x, dy = py - s_pom_y;
             kp = clampf(s_pom_r - sqrtf(dx * dx + dy * dy) + 0.5f, 0, 1);
         }
-        if (kc <= 0.002f && kb <= 0.002f && kp <= 0.002f) {
+        float ks = 0.0f;
+        if (bean_cov && y - 2 >= (int)s_brim_y0) {
+            ks = s_shade[x - BX0] * clampf(bean_cov[x - BX0], 0, 1);
+        }
+        if (kc <= 0.002f && kb <= 0.002f && kp <= 0.002f && ks <= 0.002f) {
             continue;
         }
         float c[3], m[3];
         unpack(out[x - x0], c);
+        if (ks > 0.002f) {
+            const float k = 1.0f - 0.34f * ks;
+            c[0] *= k, c[1] *= k * 0.92f, c[2] *= k * 0.92f;
+        }
         const float u = (px - s_cxs) * unit_x + 0.5f;
         if (kc > 0.002f) {
             mix3(m, red_lit, red_shade, smooth(0.0f, 1.0f, 0.55f * (u - 0.33f) / 0.67f + 0.45f * (v - HAT_TOP) / 0.37f));
@@ -703,8 +733,8 @@ void bean_render(int x0, int y0, int x1, int y1, uint16_t *out)
         }
 #if BEAN_CHRISTMAS
         /* The hat goes on after the bean, over it. */
-        if (y + 1 > s_hat_y0 && y < s_hat_y1) {
-            hat_row(y, xa, xb, x0, out);
+        if (y + 1 > s_hat_y0 && y < s_hat_y1 + HAT_SHADE) {
+            hat_row(y, xa, xb, x0, y + 1 > s_bean_y0 && y < s_bean_y1 ? s_cov : NULL, out);
         }
 #endif
     }
