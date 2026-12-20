@@ -1,4 +1,5 @@
 #include "bean.h"
+#include "christmas.h"
 
 #include <math.h>
 #include <string.h>
@@ -20,9 +21,15 @@
 /* The bean: its size, and the box it never leaves (even edges, for the panel). */
 #define BEAN_S    168.0f
 #define BX0       132
+#define BY1       334
+#if BEAN_CHRISTMAS
+/* The box grows up and right for the hat: its tip flops towards 1 o'clock. */
+#define BX1       340
+#define BY0       92
+#else
 #define BX1       334
 #define BY0       132
-#define BY1       334
+#endif
 #define BOXW      (BX1 - BX0)
 #define SUB       8                        /* sub-rows per pixel row, for smooth edges */
 #define SPR       176                      /* the body's colour sprite, per side */
@@ -36,6 +43,31 @@ static const float OUTLINE[][2] = {
 #define NCTRL     (int)(sizeof OUTLINE / sizeof OUTLINE[0])
 #define PER_SEG   12
 #define NPTS      (NCTRL * PER_SEG)
+
+#if BEAN_CHRISTMAS
+/*
+ * The Santa hat, in the same unit square (v < 0 is above Bean), so it breathes,
+ * squashes and drifts with it. A red cone leaning right whose tip flops over,
+ * and on top of it a white brim along the slope of Bean's head (its lower edge
+ * well above the eyes, which reach up to v 0.34 while thinking) and a pompom.
+ */
+static const float CONE[][2] = {
+    {0.32f, 0.07f}, {0.38f, -0.06f}, {0.50f, -0.20f}, {0.66f, -0.27f}, {0.82f, -0.25f},
+    {0.94f, -0.17f}, {1.00f, -0.08f}, {0.90f, -0.12f}, {0.80f, -0.10f}, {0.84f, 0.07f},
+    {0.58f, 0.05f},
+};
+static const float BRIM[][2] = {
+    {0.22f, 0.13f}, {0.36f, 0.02f}, {0.60f, -0.04f}, {0.80f, 0.00f}, {0.94f, 0.12f},
+    {0.92f, 0.22f}, {0.80f, 0.14f}, {0.60f, 0.09f}, {0.38f, 0.13f}, {0.24f, 0.23f},
+};
+#define HAT_SEG   8
+#define NCONE     ((int)(sizeof CONE / sizeof CONE[0]) * HAT_SEG)
+#define NBRIM     ((int)(sizeof BRIM / sizeof BRIM[0]) * HAT_SEG)
+#define POM_U     0.985f
+#define POM_V     (-0.10f)
+#define POM_R     0.055f
+#define HAT_TOP   (-0.27f)
+#endif
 
 static const uint8_t BAYER[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
 
@@ -63,6 +95,14 @@ static float s_bean_y0, s_bean_y1;
 static float s_cxs, s_bottom, s_sx, s_sy;
 static float s_eye_x[2], s_eye_y, s_eye_hw, s_eye_hh;
 static float s_cov[BOXW + 2];
+#if BEAN_CHRISTMAS
+static float s_cone_pts[NCONE][2], s_brim_pts[NBRIM][2];
+static edge_t s_cone_e[NCONE], s_brim_e[NBRIM];
+static int s_ncone, s_nbrim;
+static float s_cone_cov[BOXW + 2], s_brim_cov[BOXW + 2];
+static float s_hat_y0, s_hat_y1, s_hat_x0, s_hat_x1;
+static float s_pom_x, s_pom_y, s_pom_r;
+#endif
 
 static float s_t_prev = -1.0f;
 static spring_t s_lvl, s_low, s_high;
@@ -118,24 +158,74 @@ static void hex(uint32_t h, float *c)
     c[2] = (float)(h & 255);
 }
 
-static void build_outline(void)
+/* A closed Catmull-Rom through `nctrl` points, `per` points a segment. */
+static void build_curve(const float (*ctrl)[2], int nctrl, int per, float (*pts)[2])
 {
     int n = 0;
-    for (int i = 0; i < NCTRL; i++) {
-        const float *p0 = OUTLINE[(i + NCTRL - 1) % NCTRL];
-        const float *p1 = OUTLINE[i];
-        const float *p2 = OUTLINE[(i + 1) % NCTRL];
-        const float *p3 = OUTLINE[(i + 2) % NCTRL];
-        for (int s = 0; s < PER_SEG; s++) {
-            float t = (float)s / PER_SEG, t2 = t * t, t3 = t2 * t;
+    for (int i = 0; i < nctrl; i++) {
+        const float *p0 = ctrl[(i + nctrl - 1) % nctrl];
+        const float *p1 = ctrl[i];
+        const float *p2 = ctrl[(i + 1) % nctrl];
+        const float *p3 = ctrl[(i + 2) % nctrl];
+        for (int s = 0; s < per; s++) {
+            float t = (float)s / per, t2 = t * t, t3 = t2 * t;
             for (int k = 0; k < 2; k++) {
-                s_pts[n][k] = 0.5f * (2.0f * p1[k] + (-p0[k] + p2[k]) * t +
-                                      (2.0f * p0[k] - 5.0f * p1[k] + 4.0f * p2[k] - p3[k]) * t2 +
-                                      (-p0[k] + 3.0f * p1[k] - 3.0f * p2[k] + p3[k]) * t3);
+                pts[n][k] = 0.5f * (2.0f * p1[k] + (-p0[k] + p2[k]) * t +
+                                    (2.0f * p0[k] - 5.0f * p1[k] + 4.0f * p2[k] - p3[k]) * t2 +
+                                    (-p0[k] + 3.0f * p1[k] - 3.0f * p2[k] + p3[k]) * t3);
             }
             n++;
         }
     }
+}
+
+static void build_outline(void)
+{
+    build_curve(OUTLINE, NCTRL, PER_SEG, s_pts);
+#if BEAN_CHRISTMAS
+    build_curve(CONE, NCONE / HAT_SEG, HAT_SEG, s_cone_pts);
+    build_curve(BRIM, NBRIM / HAT_SEG, HAT_SEG, s_brim_pts);
+#endif
+}
+
+/*
+ * A unit-space point on screen this frame. `sway` moves the top of the hat
+ * sideways, more the higher it is, so the tip lags Bean like cloth.
+ */
+static inline void to_screen(const float *p, float sway, float *x, float *y)
+{
+#if BEAN_CHRISTMAS
+    float lift = p[1] < 0 ? p[1] / HAT_TOP : 0.0f;
+    *x = s_cxs + (p[0] - 0.5f + sway * lift * lift) * BEAN_S * s_sx;
+#else
+    (void)sway;
+    *x = s_cxs + (p[0] - 0.5f) * BEAN_S * s_sx;
+#endif
+    *y = s_bottom - (1.0f - p[1]) * BEAN_S * s_sy;
+}
+
+/* The outline's edges on screen, for the scanline fill; its y extent too. */
+static int make_edges(const float (*pts)[2], int n, float sway, edge_t *edges, float *ymin, float *ymax)
+{
+    int ne = 0;
+    *ymin = 1e9f;
+    *ymax = -1e9f;
+    for (int i = 0; i < n; i++) {
+        float x0, y0, x1, y1;
+        to_screen(pts[i], sway, &x0, &y0);
+        to_screen(pts[(i + 1) % n], sway, &x1, &y1);
+        *ymin = fminf(*ymin, y0);
+        *ymax = fmaxf(*ymax, y0);
+        if (y0 == y1) {
+            continue;
+        }
+        if (y0 < y1) {
+            edges[ne++] = (edge_t){y0, y1, x0, (x1 - x0) / (y1 - y0)};
+        } else {
+            edges[ne++] = (edge_t){y1, y0, x1, (x0 - x1) / (y0 - y1)};
+        }
+    }
+    return ne;
 }
 
 /* The body: a radial gradient lit from the top left, and a soft highlight. */
@@ -311,25 +401,26 @@ void bean_frame(float t, const bean_sound_t *sound, bean_pose_t pose)
     s_cxs = bx + 0.5f * BEAN_S;
     s_bottom = by + BEAN_S;
 
-    s_nedges = 0;
-    s_bean_y0 = 1e9f;
-    s_bean_y1 = -1e9f;
-    for (int i = 0; i < NPTS; i++) {
-        const float *p = s_pts[i], *q = s_pts[(i + 1) % NPTS];
-        float x0 = s_cxs + (p[0] - 0.5f) * BEAN_S * s_sx, y0 = s_bottom - (1.0f - p[1]) * BEAN_S * s_sy;
-        float x1 = s_cxs + (q[0] - 0.5f) * BEAN_S * s_sx, y1 = s_bottom - (1.0f - q[1]) * BEAN_S * s_sy;
-        s_bean_y0 = fminf(s_bean_y0, y0);
-        s_bean_y1 = fmaxf(s_bean_y1, y0);
-        if (y0 == y1) {
-            continue;
-        }
-        edge_t *e = &s_edges[s_nedges++];
-        if (y0 < y1) {
-            *e = (edge_t){y0, y1, x0, (x1 - x0) / (y1 - y0)};
-        } else {
-            *e = (edge_t){y1, y0, x1, (x0 - x1) / (y0 - y1)};
-        }
-    }
+    s_nedges = make_edges(s_pts, NPTS, 0.0f, s_edges, &s_bean_y0, &s_bean_y1);
+
+#if BEAN_CHRISTMAS
+    /*
+     * The tip trails the breath by a beat and leans out a touch with the
+     * sound: soft, never more than a few pixels.
+     */
+    float sway = 0.012f * sinf(t * 1.6f - 1.3f) + 0.006f * sinf(t * 0.61f) + 0.02f * clampf(L, 0, 1);
+    float ya, yb;
+    s_ncone = make_edges(s_cone_pts, NCONE, sway, s_cone_e, &s_hat_y0, &s_hat_y1);
+    s_nbrim = make_edges(s_brim_pts, NBRIM, 0.0f, s_brim_e, &ya, &yb);
+    s_hat_y0 = fminf(s_hat_y0, ya);
+    s_hat_y1 = fmaxf(s_hat_y1, yb);
+    const float pom[2] = {POM_U, POM_V};
+    to_screen(pom, sway, &s_pom_x, &s_pom_y);
+    s_pom_r = POM_R * BEAN_S * 0.5f * (s_sx + s_sy);
+    s_hat_y0 = fminf(s_hat_y0, s_pom_y - s_pom_r);
+    s_hat_x0 = s_cxs + (fminf(CONE[0][0], BRIM[0][0]) - 0.5f) * BEAN_S * s_sx - 4.0f;
+    s_hat_x1 = s_pom_x + s_pom_r + 2.0f;
+#endif
 
     /*
      * Eyes: capsules that blink every 4.2 s and look down while listening, up
@@ -396,12 +487,22 @@ int bean_spans(int y0, int y1, bool full, int16_t *x0, int16_t *x1)
     }
     if (y0 < BY1 && y1 > BY0) {
         /* Keep the ranges in x order: the box goes between the two ring parts. */
+        int bx0 = BX0;
+#if BEAN_CHRISTMAS
+        /*
+         * Above y 132 there is only the hat, whose left end (the brim, at
+         * u 0.22) never comes nearer the left than x 176 however Bean drifts.
+         */
+        if (y1 <= 132) {
+            bx0 = 172;
+        }
+#endif
         int at = n;
-        while (at > 0 && a[at - 1] > BX0) {
+        while (at > 0 && a[at - 1] > bx0) {
             a[at] = a[at - 1], b[at] = b[at - 1];
             at--;
         }
-        a[at] = BX0, b[at] = BX1;
+        a[at] = (int16_t)bx0, b[at] = BX1;
         n++;
     }
     int m = 0;
@@ -418,16 +519,16 @@ int bean_spans(int y0, int y1, bool full, int16_t *x0, int16_t *x1)
     return m;
 }
 
-/* How much of each pixel in row y the bean covers, into s_cov over the box. */
-static void bean_coverage(int y)
+/* How much of each pixel in row y a shape covers, into `cov` over the box. */
+static void coverage(const edge_t *edges, int nedges, int y, float *cov)
 {
-    memset(s_cov, 0, sizeof s_cov);
+    memset(cov, 0, sizeof s_cov);
     for (int s = 0; s < SUB; s++) {
         float sy = y + (s + 0.5f) / SUB;
         float xs[16];
         int n = 0;
-        for (int i = 0; i < s_nedges && n < 16; i++) {
-            const edge_t *e = &s_edges[i];
+        for (int i = 0; i < nedges && n < 16; i++) {
+            const edge_t *e = &edges[i];
             if (sy >= e->ymin && sy < e->ymax) {
                 float x = e->x + (sy - e->ymin) * e->dxdy;
                 int j = n++;
@@ -443,14 +544,14 @@ static void bean_coverage(int y)
             int ia = (int)xa, ib = (int)xb;
             const float w = 1.0f / SUB;
             if (ia == ib) {
-                s_cov[ia] += (xb - xa) * w;
+                cov[ia] += (xb - xa) * w;
                 continue;
             }
-            s_cov[ia] += (ia + 1 - xa) * w;
+            cov[ia] += (ia + 1 - xa) * w;
             for (int k = ia + 1; k < ib; k++) {
-                s_cov[k] += w;
+                cov[k] += w;
             }
-            s_cov[ib] += (xb - ib) * w;
+            cov[ib] += (xb - ib) * w;
         }
     }
 }
@@ -468,6 +569,64 @@ static inline float eye_cover(float px, float py)
     }
     return best;
 }
+
+#if BEAN_CHRISTMAS
+/*
+ * The hat over row y, pixels [xa, xb) of the box, on top of what the row
+ * already holds (out starts at x0): the cone, the brim over it, the pompom.
+ * Cranberry, deeper than Bean's coral so the two never blur, and a warm
+ * white, both lit from the top left like the body.
+ */
+static void hat_row(int y, int xa, int xb, int x0, uint16_t *out)
+{
+    float red_lit[3], red_shade[3], white_lit[3], white_shade[3];
+    hex(0xD8333D, red_lit);
+    hex(0x8E1622, red_shade);
+    hex(0xFAF5EF, white_lit);
+    hex(0xD3C8BD, white_shade);
+    const float py = y + 0.5f;
+    const float top = s_bottom - (1.0f - HAT_TOP) * BEAN_S * s_sy;
+    const float unit_x = 1.0f / (BEAN_S * s_sx), unit_y = 1.0f / (BEAN_S * s_sy);
+    const float v = (py - top) * unit_y + HAT_TOP;
+    const bool cone = py > s_hat_y0 - 1 && py < s_bottom - (1.0f - 0.12f) * BEAN_S * s_sy;
+    const bool pom_row = fabsf(py - s_pom_y) < s_pom_r + 1;
+    if (cone) {
+        coverage(s_cone_e, s_ncone, y, s_cone_cov);
+    }
+    coverage(s_brim_e, s_nbrim, y, s_brim_cov);
+    const int ha = xa > (int)s_hat_x0 ? xa : (int)s_hat_x0, hb = xb < (int)s_hat_x1 + 1 ? xb : (int)s_hat_x1 + 1;
+    for (int x = ha; x < hb; x++) {
+        float kc = cone ? clampf(s_cone_cov[x - BX0], 0, 1) : 0.0f;
+        float kb = clampf(s_brim_cov[x - BX0], 0, 1);
+        float kp = 0.0f, dx = 0, dy = 0;
+        const float px = x + 0.5f;
+        if (pom_row) {
+            dx = px - s_pom_x, dy = py - s_pom_y;
+            kp = clampf(s_pom_r - sqrtf(dx * dx + dy * dy) + 0.5f, 0, 1);
+        }
+        if (kc <= 0.002f && kb <= 0.002f && kp <= 0.002f) {
+            continue;
+        }
+        float c[3], m[3];
+        unpack(out[x - x0], c);
+        const float u = (px - s_cxs) * unit_x + 0.5f;
+        if (kc > 0.002f) {
+            mix3(m, red_lit, red_shade, smooth(0.0f, 1.0f, 0.55f * (u - 0.33f) / 0.67f + 0.45f * (v - HAT_TOP) / 0.37f));
+            mix3(c, c, m, kc);
+        }
+        if (kb > 0.002f) {
+            mix3(m, white_lit, white_shade, smooth(-0.04f, 0.24f, v + 0.08f * (u - 0.6f)));
+            mix3(c, c, m, kb);
+        }
+        if (kp > 0.002f) {
+            float r = clampf((dx + 0.6f * dy + 0.5f * s_pom_r) / (2.0f * s_pom_r), 0, 1);
+            mix3(m, white_lit, white_shade, smooth(0.15f, 1.0f, r));
+            mix3(c, c, m, kp);
+        }
+        out[x - x0] = pack(c[0], c[1], c[2], BAYER[(y & 3) * 4 + (x & 3)]);
+    }
+}
+#endif
 
 void bean_render(int x0, int y0, int x1, int y1, uint16_t *out)
 {
@@ -498,38 +657,46 @@ void bean_render(int x0, int y0, int x1, int y1, uint16_t *out)
             out[x - x0] = lut_row[(x & 3) * NL + li];
         }
 
-        if (y < BY0 || y >= BY1 || x1 <= BX0 || x0 >= BX1 || y + 1 <= s_bean_y0 || y >= s_bean_y1) {
+        if (y < BY0 || y >= BY1 || x1 <= BX0 || x0 >= BX1) {
             continue;
         }
-        bean_coverage(y);
-        const float py = y + 0.5f;
-        const bool eye_row = py > eye_y0 && py < eye_y1;
-        int sj = (int)((py - (s_bottom - BEAN_S * s_sy)) * dv);
-        sj = sj < 0 ? 0 : sj >= SPR ? SPR - 1 : sj;
-        const uint32_t *srow = s_spr + sj * SPR;
         const int xa = x0 > BX0 ? x0 : BX0, xb = x1 < BX1 ? x1 : BX1;
-        for (int x = xa; x < xb; x++) {
-            float cov = s_cov[x - BX0];
-            if (cov <= 0.002f) {
-                continue;
-            }
-            const float px = x + 0.5f;
-            int si = (int)((px - s_cxs) * du + SPR / 2);
-            si = si < 0 ? 0 : si >= SPR ? SPR - 1 : si;
-            uint32_t sc = srow[si];
-            float c[3] = {(float)(sc >> 16), (float)(sc >> 8 & 255), (float)(sc & 255)};
-            if (eye_row && px > eye_x0 && px < eye_x1) {
-                float e = eye_cover(px, py);
-                if (e > 0) {
-                    mix3(c, c, eye, e);
+        if (y + 1 > s_bean_y0 && y < s_bean_y1) {
+            coverage(s_edges, s_nedges, y, s_cov);
+            const float py = y + 0.5f;
+            const bool eye_row = py > eye_y0 && py < eye_y1;
+            int sj = (int)((py - (s_bottom - BEAN_S * s_sy)) * dv);
+            sj = sj < 0 ? 0 : sj >= SPR ? SPR - 1 : sj;
+            const uint32_t *srow = s_spr + sj * SPR;
+            for (int x = xa; x < xb; x++) {
+                float cov = s_cov[x - BX0];
+                if (cov <= 0.002f) {
+                    continue;
                 }
+                const float px = x + 0.5f;
+                int si = (int)((px - s_cxs) * du + SPR / 2);
+                si = si < 0 ? 0 : si >= SPR ? SPR - 1 : si;
+                uint32_t sc = srow[si];
+                float c[3] = {(float)(sc >> 16), (float)(sc >> 8 & 255), (float)(sc & 255)};
+                if (eye_row && px > eye_x0 && px < eye_x1) {
+                    float e = eye_cover(px, py);
+                    if (e > 0) {
+                        mix3(c, c, eye, e);
+                    }
+                }
+                if (cov < 0.998f) {
+                    float bg[3];
+                    unpack(out[x - x0], bg);
+                    mix3(c, bg, c, cov > 1.0f ? 1.0f : cov);
+                }
+                out[x - x0] = pack(c[0], c[1], c[2], BAYER[(y & 3) * 4 + (x & 3)]);
             }
-            if (cov < 0.998f) {
-                float bg[3];
-                unpack(out[x - x0], bg);
-                mix3(c, bg, c, cov > 1.0f ? 1.0f : cov);
-            }
-            out[x - x0] = pack(c[0], c[1], c[2], BAYER[(y & 3) * 4 + (x & 3)]);
         }
+#if BEAN_CHRISTMAS
+        /* The hat goes on after the bean, over it. */
+        if (y + 1 > s_hat_y0 && y < s_hat_y1) {
+            hat_row(y, xa, xb, x0, out);
+        }
+#endif
     }
 }
