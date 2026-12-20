@@ -7,7 +7,7 @@ cd "$(dirname "$0")/../.."
 out=tools/bean_preview/build
 rm -rf "$out"
 mkdir -p "$out/frames" dist
-cc -std=c11 -O2 -Wall -Wextra -Werror -Imain tools/bean_preview/bean_preview.c main/bean.c main/bean_voice.c -lm -o "$out/bean_preview"
+cc -std=c11 -O2 -Wall -Wextra -Werror -Imain tools/bean_preview/bean_preview.c main/bean.c main/bean_voice.c main/bean_voice_christmas.c -lm -o "$out/bean_preview"
 "$out/bean_preview" "$out/frames" "${1:-15}"
 ffmpeg -loglevel error -y -framerate 30 -i "$out/frames/f%04d.ppm" \
     -f s16le -ar 16000 -ac 1 -i "$out/frames/voice.s16" \

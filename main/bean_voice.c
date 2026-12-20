@@ -1,5 +1,7 @@
-/* Bean's reply, made by tools/bean_voice/make_voice.py from warm-2.wav. Do not edit. */
+/* Bean's reply, made by tools/bean_voice/make_voice.py from reply.wav. Do not edit. */
 #include "bean_voice.h"
+
+#if !BEAN_CHRISTMAS
 
 const int bean_voice_len = 90787;
 const int bean_voice_frames = 283;
@@ -5732,3 +5734,5 @@ const uint8_t bean_voice_env[283][3] = {
     {167, 186, 125}, {156, 174, 117}, {146, 163, 110}, {139, 153, 105}, {133, 143, 101}, {126, 134, 97},
     {118, 125, 91},
 };
+
+#endif
