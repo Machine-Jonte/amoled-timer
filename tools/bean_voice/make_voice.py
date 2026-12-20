@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Bean's reply into the firmware: python3 make_voice.py VOICE.wav
+"""Bean's reply into the firmware: python3 make_voice.py VOICE.wav [christmas]
 
-Writes main/bean_voice.c: the clip as 16 kHz mono 16-bit PCM (silence trimmed,
+Writes main/bean_voice.c (or with `christmas`, main/bean_voice_christmas.c, the
+one main/christmas.h picks while BEAN_CHRISTMAS is on): the clip as 16 kHz mono 16-bit PCM (silence trimmed,
 peak at -1 dBFS, a soft limiter for the small speaker), and for every 20 ms of
 it the level, low and high (0..255) that drive the membrane while Bean speaks,
 worked out the way main/mic.c hears the room. Needs ffmpeg.
@@ -11,7 +12,8 @@ import array, math, os, subprocess, sys
 RATE = 16000
 FRAME = RATE // 50
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.join(HERE, "..", "..", "main", "bean_voice.c")
+XMAS = sys.argv[2:] == ["christmas"]
+OUT = os.path.join(HERE, "..", "..", "main", "bean_voice_christmas.c" if XMAS else "bean_voice.c")
 
 raw = subprocess.run(
     ["ffmpeg", "-nostdin", "-loglevel", "error", "-i", sys.argv[1], "-ac", "1", "-ar", str(RATE),
@@ -70,6 +72,8 @@ with open(OUT, "w") as o:
     o.write("/* Bean's reply, made by tools/bean_voice/make_voice.py from %s. Do not edit. */\n"
             % os.path.basename(sys.argv[1]))
     o.write('#include "bean_voice.h"\n\n')
+    # Both clips are built; the flag keeps exactly one of them in the firmware.
+    o.write("#if %sBEAN_CHRISTMAS\n\n" % ("" if XMAS else "!"))
     o.write("const int bean_voice_len = %d;\n" % len(pcm))
     o.write("const int bean_voice_frames = %d;\n\n" % len(env))
     o.write("const int16_t bean_voice_pcm[%d] = {\n" % len(pcm))
@@ -78,5 +82,5 @@ with open(OUT, "w") as o:
     o.write("};\n\nconst uint8_t bean_voice_env[%d][3] = {\n" % len(env))
     for i in range(0, len(env), 6):
         o.write("    " + " ".join("{%d, %d, %d}," % tuple(r) for r in env[i:i + 6]) + "\n")
-    o.write("};\n")
+    o.write("};\n\n#endif\n")
 print("%s: %.2f s, %d KB of flash" % (os.path.normpath(OUT), len(pcm) / RATE, (2 * len(pcm) + 3 * len(env)) // 1024))
