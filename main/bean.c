@@ -56,9 +56,15 @@ static const float CONE[][2] = {
     {0.94f, -0.17f}, {1.00f, -0.08f}, {0.90f, -0.12f}, {0.80f, -0.10f}, {0.84f, 0.07f},
     {0.58f, 0.05f},
 };
+/*
+ * The brim follows the head round and ends a little outside Bean on both
+ * sides, each end a rounded cap: one that stops inside the outline reads as
+ * cut off, with Bean's coral edge carrying on past it.
+ */
 static const float BRIM[][2] = {
-    {0.22f, 0.13f}, {0.36f, 0.02f}, {0.60f, -0.04f}, {0.80f, 0.00f}, {0.94f, 0.12f},
-    {0.92f, 0.22f}, {0.80f, 0.14f}, {0.60f, 0.09f}, {0.38f, 0.13f}, {0.24f, 0.23f},
+    {0.11f, 0.21f}, {0.22f, 0.07f}, {0.40f, -0.02f}, {0.60f, -0.04f}, {0.80f, 0.00f},
+    {0.92f, 0.10f}, {0.95f, 0.17f}, {0.91f, 0.23f}, {0.80f, 0.15f}, {0.60f, 0.09f},
+    {0.40f, 0.12f}, {0.26f, 0.20f}, {0.17f, 0.31f}, {0.09f, 0.30f},
 };
 #define HAT_SEG   8
 #define NCONE     ((int)(sizeof CONE / sizeof CONE[0]) * HAT_SEG)
@@ -67,6 +73,7 @@ static const float BRIM[][2] = {
 #define POM_V     (-0.10f)
 #define POM_R     0.055f
 #define HAT_TOP   (-0.27f)
+#define HAT_U0    0.06f   /* left of the brim's left end */
 #endif
 
 static const uint8_t BAYER[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
@@ -418,7 +425,7 @@ void bean_frame(float t, const bean_sound_t *sound, bean_pose_t pose)
     to_screen(pom, sway, &s_pom_x, &s_pom_y);
     s_pom_r = POM_R * BEAN_S * 0.5f * (s_sx + s_sy);
     s_hat_y0 = fminf(s_hat_y0, s_pom_y - s_pom_r);
-    s_hat_x0 = s_cxs + (fminf(CONE[0][0], BRIM[0][0]) - 0.5f) * BEAN_S * s_sx - 4.0f;
+    s_hat_x0 = s_cxs + (HAT_U0 - 0.5f) * BEAN_S * s_sx - 4.0f;
     s_hat_x1 = s_pom_x + s_pom_r + 2.0f;
 #endif
 
@@ -490,8 +497,10 @@ int bean_spans(int y0, int y1, bool full, int16_t *x0, int16_t *x1)
         int bx0 = BX0;
 #if BEAN_CHRISTMAS
         /*
-         * Above y 132 there is only the hat, whose left end (the brim, at
-         * u 0.22) never comes nearer the left than x 176 however Bean drifts.
+         * Above y 132 there is only the hat. The brim's left cap lies below
+         * that row; its upper edge, the leftmost thing up there, stays right
+         * of x 172 however Bean drifts (the preview's frames are identical
+         * with and without this cut).
          */
         if (y1 <= 132) {
             bx0 = 172;
